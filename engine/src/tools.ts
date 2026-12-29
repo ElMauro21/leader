@@ -1,3 +1,4 @@
+import { post } from "./inbox.ts";
 import { checkInput, schemaOf, type Input, type Shape } from "./input.ts";
 import {
   addBoard,
@@ -19,7 +20,13 @@ import {
 import { readPlan, writePlan } from "./store.ts";
 import { findAgent, isRunning, type Agent, type Team } from "./team.ts";
 
-export type Context = { root: string; team: Team; me: Agent; sessions: () => Set<string> };
+export type Context = {
+  root: string;
+  home: string;
+  team: Team;
+  me: Agent;
+  sessions: () => { has(name: string): boolean };
+};
 
 export type ToolResult = { text: string; isError?: true };
 
@@ -32,6 +39,12 @@ type Tool = {
 };
 
 const REPORTS = ["in-progress", "blocked", "in-review", "done"] as const;
+
+const TOLD_TO_LEAD: Partial<Record<Status, string>> = {
+  blocked: "is blocked",
+  "in-review": "sent for review",
+  done: "finished",
+};
 
 const COUNTED: [string, Status][] = [
   ["todo", "todo"],
@@ -136,6 +149,22 @@ const TOOLS: Tool[] = [
     },
   },
   {
+    name: "send_message",
+    description: "Write to another agent. It reads it right away if it is idle, or when its turn ends.",
+    for: "everyone",
+    takes: {
+      to: { type: "text", required: true, description: 'Agent id or name, or "lead"' },
+      text: { type: "text", required: true },
+    },
+    run: (context, input) => {
+      const { to, text } = input as { to: string; text: string };
+      const reader = findAgent(context.team, to);
+      if (reader.id === context.me.id) throw new Error("That is you.");
+      post(context.home, reader.id, { from: context.me.id, text });
+      return `Sent to ${reader.name}.`;
+    },
+  },
+  {
     name: "create_board",
     description: "Create a board: a phase or an area of work.",
     for: "lead",
@@ -176,7 +205,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "assign_task",
-    description: "Give a task to an agent.",
+    description: "Give a task to an agent. It is told to start: right away if it is idle, or when its turn ends.",
     for: "lead",
     takes: {
       taskId: { type: "text", required: true },
@@ -186,7 +215,9 @@ const TOOLS: Tool[] = [
       const { taskId, agent } = input as { taskId: string; agent: string };
       const owner = findAgent(context.team, agent);
       const task = change(context, (plan) => giveTask(plan, taskId, owner.id)) as Task;
-      return `Assigned ${task.id} to ${owner.name}.`;
+      const told = `${context.me.name} assigned you ${task.id} (${task.title}). Pull main and start it. Call get_my_task for the details.`;
+      post(context.home, owner.id, { from: null, text: told });
+      return `Assigned ${task.id} to ${owner.name}. They are told to start.`;
     },
   },
   {
@@ -212,7 +243,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "set_my_status",
-    description: "Say how your task goes: in-progress, blocked (say why), in-review (the pull request is open) or done.",
+    description: "Say how your task goes: in-progress, blocked (say why), in-review (the pull request is open) or done. The lead is told.",
     for: "workers",
     takes: {
       status: { type: "text", required: true, oneOf: REPORTS },
@@ -223,6 +254,13 @@ const TOOLS: Tool[] = [
       const report = input as Report;
       if (report.status === "blocked" && !report.note?.trim()) throw new Error("Say why you are blocked, in note.");
       const task = change(context, (plan) => reportTask(plan, context.me.id, report)) as Task;
+      const lead = context.team.agents.find((agent) => agent.isLead);
+      const words = TOLD_TO_LEAD[task.status];
+      if (lead && words) {
+        const why = task.note ? `: ${task.note}` : "";
+        const pr = report.prNumber ? ` (PR #${report.prNumber})` : "";
+        post(context.home, lead.id, { from: context.me.id, text: `${task.id} ${words}${why}${pr}` });
+      }
       return `${task.id} is now ${task.status}.`;
     },
   },
@@ -247,7 +285,7 @@ export function callTool(context: Context, name: string, input: Input): ToolResu
     const tool = TOOLS.find((candidate) => candidate.name === name);
     if (!tool) throw new Error(`No tool ${name}.`);
     if (!mayUse(tool, context.me)) {
-      throw new Error(tool.for === "lead" ? "Only the lead can do this. Ask the lead." : "The lead has no task of its own.");
+      throw new Error(tool.for === "lead" ? "Only the lead can do this. Ask the lead with send_message." : "The lead has no task of its own.");
     }
     const given = Object.fromEntries(Object.entries(input).filter(([, value]) => value !== null));
     checkInput(tool.name, tool.takes, given);

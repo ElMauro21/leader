@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeWhole } from "./files.ts";
 import type { Plan } from "./plan.ts";
 
 function planFile(root: string): string {
@@ -24,10 +25,7 @@ export function readPlan(root: string): Plan {
 
 /** Writes the plan in one step, so a reader never finds half a file. */
 export function writePlan(root: string, plan: Plan): void {
-  const file = planFile(root);
-  const draft = `${file}.${process.pid}.tmp`;
-  writeFileSync(draft, JSON.stringify(plan, null, 2) + "\n");
-  renameSync(draft, file);
+  writeWhole(planFile(root), JSON.stringify(plan, null, 2) + "\n");
 }
 
 /** The secret the agents of a project present. It is made the first time and never printed. */

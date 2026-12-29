@@ -11,10 +11,10 @@ and grit.
 | Phase | What | State |
 |---|---|---|
 | 1 | Neovim view: the lead's terminal, the board, the agents live. Reads only. | done |
-| 2 | Own engine: gives the agents the team tools, delivers messages, starts the agents | tools done; messages and starting not yet |
+| 2 | Own engine: gives the agents the team tools, delivers messages, starts the agents | tools and messages done; starting not yet |
 | 3 | Pull requests, permissions, questions and `review-pr` from the board | not started |
 
-Until phase 2 is whole, JSM HQ still starts the agents and delivers their messages.
+Until phase 2 is whole, JSM HQ still starts the agents.
 
 ## Use
 
@@ -129,19 +129,39 @@ It takes the place of JSM HQ without the agents noticing:
   (`~/.jsmhq/<project>/agent-token`, or `--home`), so their settings stay as they are;
 - the same `.jsmhq/plan.json`, written the same way, so the view shows it as before.
 
-Only one of the two can run for a project. The engine keeps nothing in memory: it reads the
-team and the plan again for every call, so it can stop and start at any time.
+Only one of the two can run for a project. The engine keeps what it knows on disk, not in
+memory: the plan in the project, and the waiting messages and each agent's turn beside the
+token (`leader-inbox.json`, `leader-turns.json`). It can stop and start at any time.
 
 | Tool | For | Does |
 |---|---|---|
 | `list_workers` | everyone | who is running, their task, who is free |
 | `get_status` | everyone | every agent's task and every board's counts |
 | `list_tasks` | everyone | tasks by board, status or owner |
+| `send_message` | everyone | writes to another agent |
 | `create_board`, `create_task`, `update_task`, `assign_task` | the lead | plan the work |
 | `get_my_task`, `set_my_status` | the others | read their task and say how it goes |
 
-Not yet: `send_message`, telling an agent it has a task, telling the lead a task is ready,
-and starting the agents.
+### How a message arrives
+
+A message is one of three things: what an agent sends with `send_message`, the notice that
+a task was assigned, and the word to the lead that a task is blocked, in review or done.
+
+The hooks of each agent's session (the ones JSM HQ wrote in its `.claude/settings.local.json`)
+call the engine, and that is how it knows whether an agent is in the middle of a turn.
+
+- An agent waiting at its prompt gets the message typed into its tmux session, once the
+  terminal has been still for 3 seconds. Your own typing counts as movement, so a message
+  for the lead waits while you write. A line you left half written for longer gets the
+  message added to it.
+- A busy agent gets it when its turn ends: its Stop hook is answered with the message, and
+  the agent goes on.
+- An agent that is off finds it when it comes back.
+
+A message still starts with `[HQ]`, because that is what the agents' instructions tell them
+to act on.
+
+Not yet: starting the agents.
 
 ## Tests
 
@@ -154,8 +174,8 @@ nvim --clean --headless -l tests/run.lua board_spec # one file
 The view tests start their own tmux server on a private socket and invented data
 (`tests/fixtures/demo`). They never touch your sessions.
 
-The engine tests work on a copy of the same demo project, in a temporary folder, and on a
-port of their own.
+The engine tests work on a copy of the same demo project, in a temporary folder, on a port
+of their own, and type into a tmux server of their own.
 
 ## Layout
 
@@ -171,6 +191,9 @@ engine/src/plan.ts          the rules of boards and tasks (no files, no network)
 engine/src/tools.ts         the team tools and who may use each
 engine/src/input.ts         checks what a tool receives
 engine/src/team.ts          reads the team; store.ts reads and writes the plan and the token
+engine/src/inbox.ts         the messages that wait for each agent
+engine/src/turns.ts         what the hooks say: who is in the middle of a turn
+engine/src/deliver.ts       types the waiting messages; tmux.ts is how
 engine/src/mcp.ts           answers the protocol the agents speak
 engine/src/server.ts        the HTTP server; main.ts is `leader engine`
 tests/                      specs, a small runner and the demo project

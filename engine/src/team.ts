@@ -46,7 +46,13 @@ export function findAgent(team: Team, ref: string): Agent {
   return agent;
 }
 
-/** Whether an agent has a tmux session, under any of the names the view knows. */
-export function isRunning(team: Team, agentId: string, sessions: Set<string>): boolean {
-  return SESSION_PREFIXES.some((prefix) => sessions.has(`${prefix}-${team.project.id}-${agentId}`));
+/** The tmux session of an agent, under any of the names the view knows, if it has one. */
+export function sessionOf(team: Team, agentId: string, sessions: { has(name: string): boolean }): string | null {
+  const names = SESSION_PREFIXES.map((prefix) => `${prefix}-${team.project.id}-${agentId}`);
+  return names.find((name) => sessions.has(name)) ?? null;
+}
+
+/** Whether an agent has a tmux session. */
+export function isRunning(team: Team, agentId: string, sessions: { has(name: string): boolean }): boolean {
+  return sessionOf(team, agentId, sessions) !== null;
 }

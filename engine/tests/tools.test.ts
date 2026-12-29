@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readTeam } from "../src/team.ts";
 import { callTool, toolsFor, type Context } from "../src/tools.ts";
-import { copyDemo, planOf, writePlanText } from "./helpers.ts";
+import { take } from "../src/inbox.ts";
+import { copyDemo, emptyHome, planOf, writePlanText } from "./helpers.ts";
 
-function as(agentId: string, root = copyDemo(), sessions: string[] = []): Context {
+function as(agentId: string, root = copyDemo(), sessions: string[] = [], home = emptyHome()): Context {
   const team = readTeam(root);
   const me = team.agents.find((agent) => agent.id === agentId);
   assert.ok(me);
-  return { root, team, me, sessions: () => new Set(sessions) };
+  return { root, home, team, me, sessions: () => new Set(sessions) };
 }
 
 function read(context: Context, name: string, input: Record<string, unknown> = {}): any {
@@ -24,19 +25,20 @@ test("the lead plans and the others report", () => {
     "list_workers",
     "get_status",
     "list_tasks",
+    "send_message",
     "create_board",
     "create_task",
     "update_task",
     "assign_task",
   ]);
-  assert.deepEqual(worker, ["list_workers", "get_status", "list_tasks", "get_my_task", "set_my_status"]);
+  assert.deepEqual(worker, ["list_workers", "get_status", "list_tasks", "send_message", "get_my_task", "set_my_status"]);
 });
 
 test("a tool that is not yours explains who has it", () => {
   const nana = as("nana");
   const refused = callTool(nana, "create_board", { title: "Mine" });
   assert.equal(refused.isError, true);
-  assert.match(refused.text, /Only the lead/);
+  assert.match(refused.text, /Only the lead can do this\. Ask the lead with send_message\./);
   assert.equal(planOf(nana.root).boards.length, 3);
   assert.match(callTool(as("mauro"), "get_my_task", {}).text, /lead has no task/);
   assert.match(callTool(nana, "fly", {}).text, /No tool fly/);
@@ -111,7 +113,11 @@ test("the lead changes and assigns a task", () => {
   const lead = as("mauro");
   read(lead, "update_task", { taskId: "DMO-T04", doneWhen: "the lamp is off", needs: [] });
   const said = callTool(lead, "assign_task", { taskId: "DMO-T04", agent: "Nana" });
-  assert.equal(said.text, "Assigned DMO-T04 to Nana.");
+  assert.equal(said.text, "Assigned DMO-T04 to Nana. They are told to start.");
+  assert.deepEqual(
+    take(lead.home, "nana").map((letter) => [letter.from, letter.text]),
+    [[null, "Mauro assigned you DMO-T04 (feat(ui): switch a lamp off). Pull main and start it. Call get_my_task for the details."]],
+  );
   const task = planOf(lead.root).tasks.find((candidate) => candidate.id === "DMO-T04");
   assert.deepEqual(
     { ownerId: task?.ownerId, doneWhen: task?.doneWhen, needs: task?.needs },
@@ -152,8 +158,32 @@ test("an agent reports its task, and says why when it is blocked", () => {
   assert.match(callTool(camilin, "set_my_status", { status: "blocked" }).text, /Say why/);
   const said = callTool(camilin, "set_my_status", { status: "in-review", note: "ready", prNumber: 13 });
   assert.equal(said.text, "DMO-T03 is now in-review.");
+  assert.deepEqual(
+    take(camilin.home, "mauro").map((letter) => [letter.from, letter.text]),
+    [["camilin", "DMO-T03 sent for review: ready (PR #13)"]],
+  );
   const task = planOf(root).tasks.find((candidate) => candidate.id === "DMO-T03");
   assert.deepEqual({ status: task?.status, note: task?.note, prNumber: task?.prNumber }, { status: "in-review", note: "ready", prNumber: 13 });
+  callTool(camilin, "set_my_status", { status: "in-progress" });
+  assert.deepEqual(take(camilin.home, "mauro"), []);
+});
+
+test("an agent writes to another by id, by name or to the lead", () => {
+  const nana = as("nana");
+  assert.equal(callTool(nana, "send_message", { to: "Camilin", text: " The action is ready. " }).text, "Sent to Camilin.");
+  assert.equal(callTool(nana, "send_message", { to: "lead", text: "A question." }).text, "Sent to Mauro.");
+  assert.deepEqual(take(nana.home, "camilin").map((letter) => [letter.from, letter.text]), [["nana", "The action is ready."]]);
+  assert.deepEqual(take(nana.home, "mauro").map((letter) => letter.text), ["A question."]);
+  for (const [input, message] of [
+    [{ to: "nana", text: "hi" }, /That is you/],
+    [{ to: "pedro", text: "hi" }, /No agent "pedro"/],
+    [{ to: "camilin", text: "   " }, /empty/],
+  ] as const) {
+    const refused = callTool(nana, "send_message", input);
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, message);
+  }
+  assert.deepEqual(take(nana.home, "camilin"), []);
 });
 
 test("what a tool receives is checked before anything changes", () => {
