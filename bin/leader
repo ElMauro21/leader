@@ -11,6 +11,7 @@ leader: your team of agents, in the terminal.
   leader sa [project]              open the team view in Neovim (lead, board, agents)
   leader board [project] [board]   print the board and the agents here
   leader lg [project]              open lazygit in the project
+  leader engine [project]          serve the team tools and move the board, in place of JSM HQ
   leader help
 
 [project] is a folder inside the project; it defaults to the current one.
@@ -27,6 +28,9 @@ case "$command" in
     ;;
   board)
     COLUMNS="${COLUMNS:-$(tput cols 2>/dev/null || echo 80)}" exec nvim --clean --headless -l "$here/scripts/board.lua" "${1:-}" "${2:-}"
+    ;;
+  engine)
+    exec node "$here/engine/src/main.ts" "$@"
     ;;
   lg)
     cd "${1:-.}"

@@ -11,10 +11,10 @@ and grit.
 | Phase | What | State |
 |---|---|---|
 | 1 | Neovim view: the lead's terminal, the board, the agents live. Reads only. | done |
-| 2 | Own engine: starts the agents, gives them the team tools, delivers messages | not started |
+| 2 | Own engine: gives the agents the team tools, delivers messages, starts the agents | tools done; messages and starting not yet |
 | 3 | Pull requests, permissions, questions and `review-pr` from the board | not started |
 
-In phase 1 JSM HQ still starts the agents and moves the board. `leader` only shows them.
+Until phase 2 is whole, JSM HQ still starts the agents and delivers their messages.
 
 ## Use
 
@@ -22,6 +22,7 @@ In phase 1 JSM HQ still starts the agents and moves the board. `leader` only sho
 bin/leader sa ~/dev/gritbook      # the view: lead on the left, board and one agent on the right
 bin/leader board ~/dev/gritbook   # print the board and the agents in the terminal
 bin/leader lg ~/dev/gritbook      # lazygit in the project
+bin/leader engine ~/dev/gritbook  # serve the team tools, in place of JSM HQ
 ```
 
 The project defaults to the current folder. A project is a repository with
@@ -117,15 +118,44 @@ require("leader").setup({
 })
 ```
 
+## The engine
+
+`bin/leader engine [project]` serves the team tools to the agents of one project, on this
+computer only. It is TypeScript that Node 24 runs as it is: nothing to install or build.
+
+It takes the place of JSM HQ without the agents noticing:
+
+- the same address (`hqPort` in `.jsmhq/config.json`, or `--port`) and the same token
+  (`~/.jsmhq/<project>/agent-token`, or `--home`), so their settings stay as they are;
+- the same `.jsmhq/plan.json`, written the same way, so the view shows it as before.
+
+Only one of the two can run for a project. The engine keeps nothing in memory: it reads the
+team and the plan again for every call, so it can stop and start at any time.
+
+| Tool | For | Does |
+|---|---|---|
+| `list_workers` | everyone | who is running, their task, who is free |
+| `get_status` | everyone | every agent's task and every board's counts |
+| `list_tasks` | everyone | tasks by board, status or owner |
+| `create_board`, `create_task`, `update_task`, `assign_task` | the lead | plan the work |
+| `get_my_task`, `set_my_status` | the others | read their task and say how it goes |
+
+Not yet: `send_message`, telling an agent it has a task, telling the lead a task is ready,
+and starting the agents.
+
 ## Tests
 
 ```bash
 nvim --clean --headless -l tests/run.lua            # everything
 nvim --clean --headless -l tests/run.lua board_spec # one file
+(cd engine && npm test)                             # the engine
 ```
 
 The view tests start their own tmux server on a private socket and invented data
 (`tests/fixtures/demo`). They never touch your sessions.
+
+The engine tests work on a copy of the same demo project, in a temporary folder, and on a
+port of their own.
 
 ## Layout
 
@@ -137,5 +167,11 @@ nvim/lua/leader/board.lua   draws the board and the agents as text (no editor st
 nvim/lua/leader/tmux.lua    which agents run, and how to show one
 nvim/lua/leader/view.lua    the tab, its three panes, the keys and the refresh
 scripts/board.lua           `leader board`
+engine/src/plan.ts          the rules of boards and tasks (no files, no network)
+engine/src/tools.ts         the team tools and who may use each
+engine/src/input.ts         checks what a tool receives
+engine/src/team.ts          reads the team; store.ts reads and writes the plan and the token
+engine/src/mcp.ts           answers the protocol the agents speak
+engine/src/server.ts        the HTTP server; main.ts is `leader engine`
 tests/                      specs, a small runner and the demo project
 ```
