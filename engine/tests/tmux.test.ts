@@ -51,7 +51,16 @@ test("without a tmux server there are no sessions", () => {
 
 test("from one agent's tool to the other agent's real terminal", async () => {
   const home = emptyHome();
-  const server = await startEngine({ root: copyDemo(), home, port: 0, tmux, quietSeconds: 0, deliverEveryMs: 50, submitWaitMs: 50 });
+  const server = await startEngine({
+    root: copyDemo(),
+    home,
+    port: 0,
+    tmux,
+    quietSeconds: 0,
+    deliverEveryMs: 50,
+    submitWaitMs: 50,
+    pullRequests: null,
+  });
   try {
     const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, {
       method: "POST",

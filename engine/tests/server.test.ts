@@ -16,7 +16,7 @@ const tmux: Tmux = {
   type: (session, text) => typed.push(`${session} < ${text}`) > 0,
   enter: () => true,
 };
-const server = await startEngine({ root, home, port: 0, tmux, deliverEveryMs: 20, submitWaitMs: 5 });
+const server = await startEngine({ root, home, port: 0, tmux, deliverEveryMs: 20, submitWaitMs: 5, pullRequests: null });
 const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 const url = `${base}/mcp`;
 const token = readFileSync(join(home, "agent-token"), "utf8").trim();

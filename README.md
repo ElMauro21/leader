@@ -11,7 +11,7 @@ and grit.
 | Phase | What | State |
 |---|---|---|
 | 1 | Neovim view: the lead's terminal, the board, the agents live. Reads only. | done |
-| 2 | Own engine: gives the agents the team tools, delivers messages, starts the agents | tools and messages done; starting not yet |
+| 2 | Own engine: gives the agents the team tools, delivers messages, follows the pull requests, starts the agents | all but starting the agents |
 | 3 | Pull requests, permissions, questions and `review-pr` from the board | not started |
 
 Until phase 2 is whole, JSM HQ still starts the agents.
@@ -161,6 +161,18 @@ call the engine, and that is how it knows whether an agent is in the middle of a
 A message still starts with `[HQ]`, because that is what the agents' instructions tell them
 to act on.
 
+### Pull requests
+
+Every 30 seconds the engine lists the project's pull requests with `gh`, as you. A pull
+request belongs to the task whose id opens its title, as in `[DMO-T03] feat(ui): show the lamps`.
+
+- Open: its task goes to review and keeps the number.
+- Merged: its task is done, and the lead is told to assign what comes next.
+- In conflict with main: its author is told, once.
+
+The first look at a project only updates the board. What it has seen is kept in
+`leader-prs.json`, beside the token.
+
 Not yet: starting the agents.
 
 ## Tests
@@ -194,6 +206,7 @@ engine/src/team.ts          reads the team; store.ts reads and writes the plan a
 engine/src/inbox.ts         the messages that wait for each agent
 engine/src/turns.ts         what the hooks say: who is in the middle of a turn
 engine/src/deliver.ts       types the waiting messages; tmux.ts is how
+engine/src/github.ts        follows the pull requests
 engine/src/mcp.ts           answers the protocol the agents speak
 engine/src/server.ts        the HTTP server; main.ts is `leader engine`
 tests/                      specs, a small runner and the demo project

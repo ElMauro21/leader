@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { deliver } from "./deliver.ts";
+import { follow, ghPullRequests, type ListPullRequests } from "./github.ts";
 import { answer } from "./mcp.ts";
 import { agentToken } from "./store.ts";
 import { readTeam } from "./team.ts";
@@ -16,6 +17,10 @@ export type EngineOptions = {
   deliverEveryMs?: number;
   quietSeconds?: number;
   submitWaitMs?: number;
+  /** How to list the pull requests; null to leave GitHub alone. */
+  pullRequests?: ListPullRequests | null;
+  /** How often the pull requests are looked at. */
+  watchEveryMs?: number;
 };
 
 const BODY_LIMIT = 1024 * 1024;
@@ -113,8 +118,27 @@ export function startEngine(options: EngineOptions): Promise<Server> {
     }
   });
 
-  const timer = setInterval(deliverNow, options.deliverEveryMs ?? 2000);
-  server.on("close", () => clearInterval(timer));
+  const list = options.pullRequests === undefined ? ghPullRequests : options.pullRequests;
+  let problem = "";
+  const look = async () => {
+    const team = readTeam(root);
+    if (!list || !team.project.repo) return;
+    try {
+      follow(root, home, team, await list(team.project.repo));
+      problem = "";
+    } catch (error) {
+      const message = error instanceof Error ? error.message.split("\n")[0] : String(error);
+      if (message !== problem) console.error(`leader: pull requests were not read: ${message}`);
+      problem = message;
+    }
+  };
+
+  const timers = [
+    setInterval(deliverNow, options.deliverEveryMs ?? 2000),
+    setInterval(() => void look(), options.watchEveryMs ?? 30_000),
+  ];
+  server.on("close", () => timers.forEach(clearInterval));
+  void look();
 
   return new Promise((resolve, reject) => {
     server.once("error", reject);

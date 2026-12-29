@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 export type Agent = { id: string; name: string; role: string; isLead: boolean };
 
-export type Team = { project: { id: string; name: string; port: number }; agents: Agent[] };
+export type Team = { project: { id: string; name: string; repo: string | null; port: number }; agents: Agent[] };
 
 const DEFAULT_PORT = 7420;
 const SESSION_PREFIXES = ["leader", "hq"];
@@ -30,7 +30,12 @@ export function readTeam(root: string): Team {
     isLead: agent.isLead === true,
   }));
   return {
-    project: { id: slug(String(project.id ?? name)), name, port: Number(project.hqPort) || DEFAULT_PORT },
+    project: {
+      id: slug(String(project.id ?? name)),
+      name,
+      repo: /^[\w.-]+\/[\w.-]+$/.test(String(project.repo)) ? String(project.repo) : null,
+      port: Number(project.hqPort) || DEFAULT_PORT,
+    },
     agents,
   };
 }
