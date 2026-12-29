@@ -885,6 +885,44 @@ return {
     h.truthy(vim.fn.jobwait({ job }, 1000)[1] ~= -1, "the review ended with the view")
   end },
 
+  { "the pull requests to review are listed under the agents, and Enter reviews the one under the cursor", function()
+    write_home("leader-reviews.json", { at = os.time(), reviews = {
+      { number = 93, title = "[DMO-T02] feat(db): keep every lamp", taskId = "DMO-T02", branch = "feat/nana-a", state = "ready", after = {} },
+      { number = 94, title = "[DMO-T03] feat(ui): show the lamps", taskId = "DMO-T03", branch = "feat/camilin-b", state = "wait", after = { { number = 93, why = "its task needs DMO-T02" } } },
+    } })
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      local all = lines(view)
+      local head = select(2, h.line_with(all, "Pull requests"))
+      h.truthy(head > select(2, h.line_with(all, "Agents")))
+      h.lacks(all[head], "ago")
+      h.has(all[head + 1], "#93")
+      h.has(all[head + 2], "after #93")
+      h.eq({ kind = "pr", id = 94 }, view.items[head + 2])
+      vim.api.nvim_set_current_win(view.wins.board)
+      vim.api.nvim_win_set_cursor(view.wins.board, { head + 2, 0 })
+      ui.select(view)
+      local shown = assert(view.review, "the review is open")
+      vim.wait(3000, function() return text(shown.win):find("reviewing", 1, true) ~= nil end, 50)
+      h.has(text(shown.win), "reviewing . 94")
+      ui.to_board(view)
+      vim.api.nvim_win_set_cursor(view.wins.board, { head + 1, 0 })
+      local said = notices(function() ui.select(view) end)
+      h.eq(shown.buf, view.review.buf, "the review that runs is shown, not a second one")
+      h.eq(1, #said)
+      h.has(said[1][1], "already running")
+    end, { review = { "sh", "-c", 'echo reviewing "$@"; read go', "leader-review" } })
+  end },
+
+  { "the order goes away with the pull requests, and an old reading says so", function()
+    write_home("leader-reviews.json", { at = os.time() - 600, reviews = { { number = 93, title = "feat: a", state = "ready", after = {} } } })
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      h.has(lines(view)[select(2, h.line_with(lines(view), "Pull requests"))], "read 10m ago")
+      write_home("leader-reviews.json", { at = os.time(), reviews = {} })
+      ui.refresh(view)
+      for _, line in ipairs(lines(view)) do h.lacks(line, "Pull requests") end
+    end)
+  end },
+
   { "without a review command the board has no such line", function()
     with_view({ "hq-demo-mauro" }, function(view, ui)
       h.lacks(lines(view)[1], "Review PR")

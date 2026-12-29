@@ -92,11 +92,32 @@ return {
 
   { "needs is empty without files, or with files that can't be read", function()
     local home = vim.fn.tempname()
-    h.eq({ asks = {}, asking = {} }, project.needs(home))
+    h.eq({ asks = {}, asking = {}, reviews = {} }, project.needs(home))
     vim.fn.mkdir(home, "p")
     vim.fn.writefile({ "{ not json" }, home .. "/action-items.json")
     vim.fn.writefile({ '["a list"]' }, home .. "/leader-turns.json")
-    h.eq({ asks = {}, asking = {} }, project.needs(home))
+    vim.fn.writefile({ '{ "reviews": "none" }' }, home .. "/leader-reviews.json")
+    h.eq({ asks = {}, asking = {}, reviews = {} }, project.needs(home))
+    vim.fn.delete(home, "rf")
+  end },
+
+  { "needs reads the order of the reviews the engine keeps", function()
+    local home = vim.fn.tempname()
+    vim.fn.mkdir(home, "p")
+    vim.fn.writefile({ vim.json.encode({
+      at = 1700000000,
+      reviews = {
+        { number = 93, title = "[GEM-T11] feat(ui): ask Grit", taskId = "GEM-T11", branch = "feat/camilin-a", state = "ready", after = {} },
+        { number = 94, title = "feat(ui): no task", taskId = vim.NIL, branch = "feat/camilin-b", state = "wait", after = { { number = 93, why = "shares 2 files" } } },
+        "not a review",
+      },
+    }) }, home .. "/leader-reviews.json")
+    local needs = project.needs(home)
+    h.eq(1700000000, needs.reviews_at)
+    h.eq({
+      { number = 93, title = "[GEM-T11] feat(ui): ask Grit", task = "GEM-T11", state = "ready", after = {} },
+      { number = 94, title = "feat(ui): no task", state = "wait", after = { { number = 93, why = "shares 2 files" } } },
+    }, needs.reviews)
     vim.fn.delete(home, "rf")
   end },
 }

@@ -2,8 +2,9 @@ import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { deliver } from "./deliver.ts";
 import { follow, ghPullRequests, type ListPullRequests } from "./github.ts";
+import { ghOpenPullRequests, order, writeReviews, type ListOpenPullRequests } from "./reviews.ts";
 import { answer } from "./mcp.ts";
-import { agentToken } from "./store.ts";
+import { agentToken, readPlan } from "./store.ts";
 import { readTeam } from "./team.ts";
 import { realTmux, type Tmux } from "./tmux.ts";
 import { answerHook } from "./turns.ts";
@@ -19,6 +20,8 @@ export type EngineOptions = {
   submitWaitMs?: number;
   /** How to list the pull requests; null to leave GitHub alone. */
   pullRequests?: ListPullRequests | null;
+  /** Lists the open pull requests in full, to order their reviews. GitHub is asked only when `pullRequests` asks it too. */
+  openPullRequests?: ListOpenPullRequests | null;
   /** How often the pull requests are looked at. */
   watchEveryMs?: number;
 };
@@ -119,12 +122,19 @@ export function startEngine(options: EngineOptions): Promise<Server> {
   });
 
   const list = options.pullRequests === undefined ? ghPullRequests : options.pullRequests;
+  const fromGitHub = options.pullRequests === undefined ? ghOpenPullRequests : null;
+  const listOpen = options.openPullRequests === undefined ? fromGitHub : options.openPullRequests;
   let problem = "";
   const look = async () => {
     const team = readTeam(root);
     if (!list || !team.project.repo) return;
     try {
-      follow(root, home, team, await list(team.project.repo));
+      const prs = await list(team.project.repo);
+      follow(root, home, team, prs);
+      if (listOpen) {
+        const open = prs.some((pr) => pr.state === "OPEN") ? await listOpen(team.project.repo) : [];
+        writeReviews(home, order(open, readPlan(root)));
+      }
       problem = "";
     } catch (error) {
       const message = error instanceof Error ? error.message.split("\n")[0] : String(error);

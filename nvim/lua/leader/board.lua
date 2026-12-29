@@ -23,6 +23,14 @@ local WAITS = "  waits"
 local AGENT_KEYS = "<CR> terminal · m model · e effort"
 local REVIEW = { idle = "<CR> picks one", running = "running · <CR> returns" }
 local REVIEW_TITLE = "▸ Review PR"
+local PR_KEYS = "<CR> review · p browser"
+local PR = {
+  ready = { hl = "LeaderDone", label = "ready" },
+  wait = { hl = "LeaderReview" },
+  conflict = { hl = "LeaderBlocked", label = "conflicts" },
+  draft = { hl = "LeaderTodo", label = "draft" },
+}
+local STALE_SECONDS = 120
 local KEYS = "<CR> open · i lead · [ ] board · p PR · r refresh · q close"
 local ROLE_WIDTH = 26
 local LABEL_WIDTH = 9
@@ -299,6 +307,43 @@ local function add_agents(out, project, opts, columns)
 end
 
 ---Draws the board and the team as text.
+local function add_reviews(out, reviews, columns, age)
+  local stale = age and age > STALE_SECONDS and ("  read %s ago"):format(M.duration(age)) or ""
+  out.add({
+    { "Pull requests", "LeaderTitle" },
+    { fit("  " .. PR_KEYS, math.max(0, columns - 13 - width(stale))), "LeaderMuted" },
+    { stale, "LeaderBlocked" },
+  })
+  local numbers = widest(vim.tbl_map(function(review) return "#" .. review.number end, reviews))
+  local tasks = widest(vim.tbl_map(function(review) return review.task or "" end, reviews))
+  local fixed = 1 + 2 + 1 + numbers + 2 + (tasks > 0 and tasks + 2 or 0)
+  for index, review in ipairs(reviews) do
+    local look = PR[review.state] or PR.wait
+    local first = review.after[1]
+    local short, long = look.label or "waits", nil
+    if not look.label and first then
+      local more = #review.after > 1 and (" +%d"):format(#review.after - 1) or ""
+      short = ("after #%d%s"):format(first.number, more)
+      long = ("after #%d: %s%s"):format(first.number, first.why, more)
+    end
+    local tail = long and columns - fixed - width(long) - 2 >= 16 and long or short
+    local room = math.max(4, columns - fixed - width(tail) - 2)
+    local title = review.title:gsub("^%[[^%]]+%]%s*", "")
+    local chunks = {
+      { " " },
+      { pad(tostring(index), 2), "LeaderMuted" },
+      { " " },
+      { pad("#" .. review.number, numbers), "LeaderReview" },
+      { "  " },
+    }
+    if tasks > 0 then
+      vim.list_extend(chunks, { { pad(review.task or "", tasks), "LeaderMuted" }, { "  " } })
+    end
+    vim.list_extend(chunks, { { pad(fit(title, room), room) }, { "  " }, { tail, look.hl } })
+    out.add(chunks, { kind = "pr", id = review.number })
+  end
+end
+
 ---@param project table
 ---@param opts { width: integer?, board_id: string?, sessions: table?, shells: table<string, integer>?, working_seconds: integer?, review: "idle"|"running"|nil }?
 ---@return { lines: string[], marks: table[], items: table<integer, { kind: string, id: string }>, board_id: string? }
@@ -349,6 +394,10 @@ function M.render(project, opts)
   end
   out.add()
   add_agents(out, project, opts, columns)
+  if #(opts.reviews or {}) > 0 then
+    out.add()
+    add_reviews(out, opts.reviews, columns, opts.reviews_age)
+  end
   out.add()
   out.add({ { fit(KEYS, columns), "LeaderMuted" } })
   return out

@@ -115,7 +115,28 @@ function M.needs(home)
     end
     return tostring(a.at) < tostring(b.at)
   end)
-  local needs = { asks = {}, asking = {} }
+  local needs = { asks = {}, asking = {}, reviews = {} }
+  local kept = read_json(home .. "/leader-reviews.json")
+  if type(kept) == "table" and type(kept.reviews) == "table" then
+    needs.reviews_at = tonumber(kept.at)
+    for _, review in ipairs(kept.reviews) do
+      if type(review) == "table" and tonumber(review.number) then
+        local after = {}
+        for _, before in ipairs(type(review.after) == "table" and review.after or {}) do
+          if type(before) == "table" and tonumber(before.number) then
+            after[#after + 1] = { number = tonumber(before.number), why = tostring(before.why or "") }
+          end
+        end
+        needs.reviews[#needs.reviews + 1] = {
+          number = tonumber(review.number),
+          title = tostring(review.title or ""),
+          task = type(review.taskId) == "string" and review.taskId or nil,
+          state = tostring(review.state or "wait"),
+          after = after,
+        }
+      end
+    end
+  end
   for _, ask in ipairs(open) do
     needs.asks[#needs.asks + 1] = {
       id = ask.id,
