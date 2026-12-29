@@ -339,7 +339,7 @@ local function draw(view)
     reviews = view.needs.reviews,
     reviews_age = view.needs.reviews_at and math.max(0, os.time() - view.needs.reviews_at) or nil,
   })
-  if not vim.deep_equal(out.lines, view.lines) then
+  if not vim.deep_equal(out.lines, api.nvim_buf_get_lines(view.board_buf, 0, -1, false)) then
     vim.bo[view.board_buf].modifiable = true
     api.nvim_buf_set_lines(view.board_buf, 0, -1, false, out.lines)
     vim.bo[view.board_buf].modifiable = false
