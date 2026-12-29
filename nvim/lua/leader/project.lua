@@ -98,4 +98,40 @@ function M.load(root, previous)
   return project
 end
 
+---What waits for the user: what the agents asked for, whoever can't go on first and then
+---the oldest, and the agents that ask something in their own terminal.
+---@param home string the folder the engine keeps for the project
+---@return { asks: table[], asking: table<string, string> }
+function M.needs(home)
+  local open = {}
+  for _, ask in ipairs(read_json(home .. "/action-items.json") or {}) do
+    if type(ask) == "table" and ask.status == "open" and ask.id then
+      open[#open + 1] = ask
+    end
+  end
+  table.sort(open, function(a, b)
+    if (a.waiting == true) ~= (b.waiting == true) then
+      return a.waiting == true
+    end
+    return tostring(a.at) < tostring(b.at)
+  end)
+  local needs = { asks = {}, asking = {} }
+  for _, ask in ipairs(open) do
+    needs.asks[#needs.asks + 1] = {
+      id = ask.id,
+      from = ask.fromId,
+      task = ask.taskId,
+      title = ask.title or "",
+      details = ask.details or "",
+      waiting = ask.waiting == true,
+    }
+  end
+  for agent_id, turn in pairs(read_json(home .. "/leader-turns.json") or {}) do
+    if type(agent_id) == "string" and type(turn) == "table" and turn.turn == "asking" then
+      needs.asking[agent_id] = turn.note or "It needs you in its terminal."
+    end
+  end
+  return needs
+end
+
 return M

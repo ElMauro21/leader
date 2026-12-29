@@ -65,6 +65,58 @@ return {
     h.has(mauro, "off")
   end },
 
+  { "what the agents ask of me is listed above them, with the keys that answer", function()
+    local asks = {
+      { id = "ai2", from = "nana", task = "DMO-T02", title = "Put the test key in .env", details = "x", waiting = true },
+      { id = "ai3", from = "camilin", title = "Pick the palette", details = "y", waiting = false },
+    }
+    local out = board.render(demo(), { width = 70, sessions = SESSIONS, asks = asks })
+    local title, top = h.line_with(out.lines, "For you")
+    h.has(title, "d done")
+    h.has(title, "x not doing")
+    local first = out.lines[top + 1]
+    h.has(first, "!")
+    h.has(first, "Nana")
+    h.has(first, "Put the test key in .env")
+    h.has(first, "waits")
+    h.eq({ kind = "ask", id = "ai2" }, out.items[top + 1])
+    h.has(out.lines[top + 2], "Camilin")
+    h.lacks(out.lines[top + 2], "waits")
+    h.eq({ kind = "ask", id = "ai3" }, out.items[top + 2])
+    local _, agents = h.line_with(out.lines, "Agents")
+    h.truthy(top < agents, "it comes before the agents")
+    for _, line in ipairs(out.lines) do
+      h.truthy(vim.fn.strdisplaywidth(line) <= 70, "no line is wider than the board")
+    end
+  end },
+
+  { "with nothing asked of me there is no such list", function()
+    for _, line in ipairs(board.render(demo(), { width = 70, sessions = SESSIONS, asks = {} }).lines) do
+      h.lacks(line, "For you")
+    end
+  end },
+
+  { "an agent that asks in its terminal says it needs me", function()
+    local out = board.render(demo(), { width = 70, sessions = SESSIONS, asking = { nana = "permission", mauro = "gone" } })
+    local nana = h.line_with(out.lines, "Nana")
+    h.has(nana, "◆")
+    h.has(nana, "needs you")
+    h.has(nana, "DMO-T02")
+    h.has(h.line_with(out.lines, "Mauro"), "off")
+    h.has(h.line_with(out.lines, "● working"), "◆ needs you")
+  end },
+
+  { "what was asked of me can be read whole", function()
+    local needs = { asks = { { id = "ai2", from = "nana", task = "DMO-T02", title = "Put the test key", details = "Open .env\nAdd LAMP_KEY", waiting = true } } }
+    local lines = board.ask_detail(demo(), needs, "ai2")
+    h.eq("Put the test key", lines[1])
+    h.has(lines[2], "Nana")
+    h.has(lines[2], "DMO-T02")
+    h.has(lines[2], "waits for it")
+    h.has(table.concat(lines, "\n"), "  Add LAMP_KEY")
+    h.eq(nil, board.ask_detail(demo(), needs, "ai9"))
+  end },
+
   { "the agents' symbols are explained in one line", function()
     local out = board.render(demo(), { width = 70, sessions = SESSIONS })
     local legend, number = h.line_with(out.lines, "● working")

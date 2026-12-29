@@ -11,10 +11,12 @@ and grit.
 | Phase | What | State |
 |---|---|---|
 | 1 | Neovim view: the lead's terminal, the board, the agents live. Reads only. | done |
-| 2 | Own engine: starts the agents, gives them the team tools, delivers messages | not started |
-| 3 | Pull requests, permissions, questions and `review-pr` from the board | not started |
+| 2 | Own engine: gives the agents the team tools, delivers messages, follows the pull requests, starts the agents | done |
+| 3 | What you are asked to do, and who is waiting for you, on the board | done |
 
-In phase 1 JSM HQ still starts the agents and moves the board. `leader` only shows them.
+`leader` and JSM HQ never run a project at the same time. While HQ serves a project, `leader`
+only shows it. Quit HQ, open the view, and `leader` takes over: the agents HQ left running
+stay as they are.
 
 ## Use
 
@@ -22,6 +24,8 @@ In phase 1 JSM HQ still starts the agents and moves the board. `leader` only sho
 bin/leader sa ~/dev/gritbook      # the view: lead on the left, board and one agent on the right
 bin/leader board ~/dev/gritbook   # print the board and the agents in the terminal
 bin/leader lg ~/dev/gritbook      # lazygit in the project
+bin/leader up ~/dev/gritbook      # wake the team without the view
+bin/leader down ~/dev/gritbook    # send the team home
 ```
 
 The project defaults to the current folder. A project is a repository with
@@ -51,30 +55,46 @@ vim.opt.rtp:prepend(vim.fn.expand("~/dev/leader/nvim"))
 | `[` `]` | previous and next board |
 | `p` | opens the task's pull request in the browser |
 | `r` | reads everything again now (it also refreshes by itself every 2 s) |
+| `w` | wakes the team again, e.g. after `leader down` |
+| `<CR>` under "For you" | opens the steps of what an agent asked of you (`q` closes) |
+| `d` under "For you" | you did it: the agent is told and goes on |
+| `x` under "For you" | you will not do it: the agent is told to find another way |
 
-Under the agents, one line explains their symbols: `●` working, `○` idle, `–` off.
+Under the agents, one line explains their symbols: `●` working, `○` idle, `◆` needs you,
+`–` off.
+
+### What waits for you
+
+Two things can wait for you, and the board shows both:
+
+- **For you** lists what the agents asked you to do with `ask_user`: something no agent can
+  do, like making a key or putting a value in a file of yours. `!` and `waits` mark an agent
+  that can't go on without it. The list is only there while something is open.
+- **needs you** marks an agent that stopped in the middle of its turn to ask you something
+  in its own terminal, e.g. a permission. `<CR>` on it shows it below; `sj` and `i` let you
+  answer there.
 
 ### Moving around
 
-You type only in the lead's terminal. The view opens there, ready to type.
+The view opens in the lead's terminal, ready to type. The agent shown below can be typed
+into the same way, e.g. to change its model with `/model`.
 
 | Where | Key | Does |
 |---|---|---|
-| the lead, typing | `<Esc>` | stops typing. What you wrote stays in the lead's prompt |
-| the lead, typing | `<C-\><C-l>` | goes to the board |
-| the lead, not typing | `i` | types again |
-| the lead, not typing | `<leader><Esc>` | sends a real escape to the lead, to interrupt it |
+| the lead or an agent, typing | `<Esc>` | stops typing. What you wrote stays in its prompt |
+| the lead or an agent, typing | `<C-\><C-l>` | goes to the board |
+| the lead or an agent, not typing | `i` | types again |
+| the lead or an agent, not typing | `<leader><Esc>` | sends it a real escape: to interrupt it, or to close one of its own menus |
 | any pane, not typing | `sh` `sj` `sk` `sl` | goes to the pane on that side |
 | any pane, not typing | `q` | closes the view. The agents keep running |
 | the board | `i` | goes to the lead, typing |
 
-Landing on the lead never starts typing by itself: press `i`.
+Landing on a terminal never starts typing by itself: press `i`.
 
-The lead no longer receives `<Esc>` while you type, because that key now belongs to Neovim.
+An agent no longer receives `<Esc>` while you type, because that key now belongs to Neovim.
 `<leader><Esc>` is how it still gets one.
 
 `<S-h>` and `<S-l>` do nothing inside the view, so a pane never swaps its buffer for a file.
-The agent pane is view only: it drops out of terminal mode by itself.
 
 `leader sa` makes the view the whole editor, so `q` quits Neovim. `:Leader` inside a session
 opens a tab and `q` closes only that tab.
@@ -89,6 +109,8 @@ same in WSL2.
 | Team: names, roles, colors, who leads | `<project>/.jsmhq/config.json` |
 | Boards and tasks | `<project>/.jsmhq/plan.json` |
 | Whether an agent runs, and how long since it last wrote | tmux sessions `hq-<project>-<agent>` (later `leader-<project>-<agent>`) |
+| What the agents asked of you | `~/.jsmhq/<project>/action-items.json` |
+| Who asks in its own terminal | `~/.jsmhq/<project>/leader-turns.json` |
 
 An agent counts as working when its terminal wrote something in the last 10 seconds.
 
@@ -108,24 +130,130 @@ require("leader").setup({
   interval = 2000,                -- ms between refreshes
   working_seconds = 10,
   board_width = 0.42,             -- share of the screen for the right side
-  to_board = "<C-\\><C-l>",       -- from the lead's terminal to the board; false to disable
-  leave = "<Esc>",                -- stops typing in the lead's terminal; false to disable
-  interrupt = "<leader><Esc>",    -- sends a real escape to the lead; false to disable
+  to_board = "<C-\\><C-l>",       -- from a terminal to the board; false to disable
+  leave = "<Esc>",                -- stops typing in a terminal; false to disable
+  interrupt = "<leader><Esc>",    -- sends a real escape to the lead or the agent; false to disable
   close = "q",                    -- closes the view from any pane; false to disable
   move = { h = "sh", j = "sj", k = "sk", l = "sl" },  -- pane to the left, below, above, right; false to disable
   quiet = { "<S-h>", "<S-l>" },   -- keys that do nothing inside the view
+  wake = { "~/dev/leader/bin/leader", "up" },  -- starts the team when the view opens; false to start nobody
+  settle = { "~/dev/leader/bin/leader" },      -- answers what was asked of you; false to disable d and x
+  homes = "~/.jsmhq",             -- where the engine keeps each project's own files
 })
 ```
+
+## Waking the team
+
+Opening the view wakes the team, like `leader up`:
+
+1. The engine starts in its own tmux session, `leader-<project>-engine`. Closing Neovim
+   stops nobody.
+2. Every agent without a session gets one, named `hq-<project>-<agent>`, in its own folder
+   (`~/.jsmhq/<project>/<agent>`, cloned from the project the first time).
+   - `"mode": "local"` in `.jsmhq/config.json`: Claude Code runs on this computer.
+   - `"mode": "sandbox"`: it runs inside a Docker sandbox of the same name (`sbx run`), which
+     is made the first time with the CPUs and memory of the config, and found again after.
+3. What already runs is left alone, so opening the view twice starts nothing twice.
+
+Before an agent starts, three files are written in its folder, none of them committed: its
+role (`.jsmhq-role.md`, from `roleMd` in the config plus the team and the rules), the hooks
+that report its turns (`.claude/settings.local.json`; your own hooks are kept) and where the
+team tools are (`.claude/hq-mcp.json`).
+
+A sandbox reaches the sites listed for it in `sandbox.allow`, and the engine. Sites missing
+from the sandbox are added when it starts; none is ever removed, and an agent cannot ask for
+more while it works.
+
+`leader down` ends the sessions, stops the sandboxes (they are kept) and ends the engine.
+`wake = false` in `setup()` makes the view start nobody.
+
+Not supported: agents that use Codex, and per-agent environment files.
+
+## The engine
+
+The engine serves the team tools to the agents of one project, on this computer only
+(`bin/leader engine [project]` runs it in the foreground). It is TypeScript that Node 24 runs as it is: nothing to install or build.
+
+It takes the place of JSM HQ without the agents noticing:
+
+- the same address (`hqPort` in `.jsmhq/config.json`, or `--port`) and the same token
+  (`~/.jsmhq/<project>/agent-token`, or `--home`), so their settings stay as they are;
+- the same `.jsmhq/plan.json`, written the same way, so the view shows it as before.
+
+Only one of the two can run for a project. The engine keeps what it knows on disk, not in
+memory: the plan in the project, and beside the token the waiting messages, each agent's
+turn and what was asked of you (`leader-inbox.json`, `leader-turns.json`,
+`action-items.json`, the file HQ used). It can stop and start at any time.
+
+| Tool | For | Does |
+|---|---|---|
+| `list_workers` | everyone | who is running, their task, who is free |
+| `get_status` | everyone | every agent's task and every board's counts |
+| `list_tasks` | everyone | tasks by board, status or owner |
+| `send_message` | everyone | writes to another agent |
+| `ask_user` | everyone | leaves you something only you can do, under "For you" |
+| `request_access` | everyone | asks for a site the sandbox blocks. The answer is always no |
+| `create_board`, `create_task`, `update_task`, `assign_task` | the lead | plan the work |
+| `get_my_task`, `set_my_status` | the others | read their task and say how it goes |
+
+### How a message arrives
+
+A message is one of four things: what an agent sends with `send_message`, the notice that
+a task was assigned, the word to the lead that a task is blocked, in review or done, and
+your answer to what an agent asked of you.
+
+The hooks of each agent's session, written when it starts, call the engine, and that is how
+it knows whether an agent is in the middle of a turn.
+
+- An agent waiting at its prompt gets the message typed into its tmux session, once the
+  terminal has been still for 3 seconds. Your own typing counts as movement, so a message
+  for the lead waits while you write. A line you left half written for longer gets the
+  message added to it.
+- A busy agent gets it when its turn ends: its Stop hook is answered with the message, and
+  the agent goes on.
+- An agent that stopped to ask you something in its terminal gets nothing typed over its
+  question. The message waits until you answer it.
+- An agent that is off finds it when it comes back.
+
+A message still starts with `[HQ]`, because that is what the agents' instructions tell them
+to act on.
+
+### Pull requests
+
+Every 30 seconds the engine lists the project's pull requests with `gh`, as you. A pull
+request belongs to the task whose id opens its title, as in `[DMO-T03] feat(ui): show the lamps`.
+
+- Open: its task goes to review and keeps the number.
+- Merged: its task is done, and the lead is told to assign what comes next.
+- In conflict with main: its author is told, once.
+
+The first look at a project only updates the board. What it has seen is kept in
+`leader-prs.json`, beside the token.
+
+### What an agent can't get
+
+A sandbox reaches the sites `.jsmhq/config.json` gives it when it starts, and no other.
+Nobody adds one while the agents work: `request_access` answers no and keeps nothing. An
+agent that can't finish without a site says so with `set_my_status` blocked, and you decide
+whether to add it to the team's file before the next start.
+
+`leader done <project> <ask>` and `leader dismiss <project> <ask>` are what `d` and `x` run.
+Both take `--note "..."`, a line the agent reads with the answer.
+
 
 ## Tests
 
 ```bash
 nvim --clean --headless -l tests/run.lua            # everything
 nvim --clean --headless -l tests/run.lua board_spec # one file
+(cd engine && npm test)                             # the engine
 ```
 
 The view tests start their own tmux server on a private socket and invented data
 (`tests/fixtures/demo`). They never touch your sessions.
+
+The engine tests work on a copy of the same demo project, in a temporary folder, on a port
+of their own, and type into a tmux server of their own.
 
 ## Layout
 
@@ -137,5 +265,20 @@ nvim/lua/leader/board.lua   draws the board and the agents as text (no editor st
 nvim/lua/leader/tmux.lua    which agents run, and how to show one
 nvim/lua/leader/view.lua    the tab, its three panes, the keys and the refresh
 scripts/board.lua           `leader board`
+engine/src/plan.ts          the rules of boards and tasks (no files, no network)
+engine/src/tools.ts         the team tools and who may use each
+engine/src/input.ts         checks what a tool receives
+engine/src/team.ts          reads the team; store.ts reads and writes the plan and the token
+engine/src/inbox.ts         the messages that wait for each agent
+engine/src/turns.ts         what the hooks say: who is in the middle of a turn, who asks
+engine/src/asks.ts          what the agents asked of you, and your answer
+engine/src/deliver.ts       types the waiting messages; tmux.ts is how
+engine/src/github.ts        follows the pull requests
+engine/src/launch.ts        wakes the team and sends it home
+engine/src/cli.ts           `leader up`, `down`, `done` and `dismiss`
+engine/src/agentFiles.ts    the role, the hooks and the tools' address in an agent's folder
+engine/src/sbx.ts           Docker Sandboxes: which exist and what they may reach
+engine/src/mcp.ts           answers the protocol the agents speak
+engine/src/server.ts        the HTTP server; main.ts is `leader engine`
 tests/                      specs, a small runner and the demo project
 ```
