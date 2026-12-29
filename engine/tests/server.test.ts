@@ -6,13 +6,13 @@ import { after, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { startEngine } from "../src/server.ts";
 import type { Tmux } from "../src/tmux.ts";
-import { copyDemo, emptyHome, planOf, writePlanText } from "./helpers.ts";
+import { copyDemo, emptyHome, fakeTmux, planOf, writePlanText } from "./helpers.ts";
 
 const root = copyDemo();
 const home = emptyHome();
 const typed: string[] = [];
 const tmux: Tmux = {
-  sessions: () => new Map([["hq-demo-nana", 30]]),
+  ...fakeTmux({ "hq-demo-nana": 30 }),
   type: (session, text) => typed.push(`${session} < ${text}`) > 0,
   enter: () => true,
 };

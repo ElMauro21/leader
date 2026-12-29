@@ -8,8 +8,7 @@ import { follow, taskIdOf, type PullRequest } from "../src/github.ts";
 import { take, waiting } from "../src/inbox.ts";
 import { startEngine } from "../src/server.ts";
 import { readTeam } from "../src/team.ts";
-import type { Tmux } from "../src/tmux.ts";
-import { copyDemo, emptyHome, planOf } from "./helpers.ts";
+import { copyDemo, emptyHome, fakeTmux, planOf } from "./helpers.ts";
 
 function setup() {
   const root = copyDemo();
@@ -113,7 +112,6 @@ test("the plan file is not written when nothing changed", async () => {
 
 test("the engine looks at the pull requests by itself, and survives when it cannot", async () => {
   const root = copyDemo();
-  const tmux: Tmux = { sessions: () => new Map(), type: () => false, enter: () => false };
   let looks = 0;
   const pullRequests = async (repo: string) => {
     looks += 1;
@@ -121,7 +119,7 @@ test("the engine looks at the pull requests by itself, and survives when it cann
     if (looks === 1) throw new Error("gh: not logged in");
     return [pr(12, REVIEW, "MERGED")];
   };
-  const server = await startEngine({ root, home: emptyHome(), port: 0, tmux, pullRequests, watchEveryMs: 15 });
+  const server = await startEngine({ root, home: emptyHome(), port: 0, tmux: fakeTmux(), pullRequests, watchEveryMs: 15 });
   try {
     await sleep(120);
     assert.ok(looks >= 2 && (server.address() as AddressInfo).port > 0);

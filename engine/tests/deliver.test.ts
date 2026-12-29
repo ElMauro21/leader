@@ -5,24 +5,20 @@ import { post, waiting } from "../src/inbox.ts";
 import { readTeam } from "../src/team.ts";
 import type { Tmux } from "../src/tmux.ts";
 import { noteHook } from "../src/turns.ts";
-import { copyDemo, emptyHome } from "./helpers.ts";
+import { copyDemo, emptyHome, fakeTmux } from "./helpers.ts";
 
 const team = readTeam(copyDemo());
 
-function fakeTmux(quiet: Record<string, number>, works = true) {
-  const typed: [string, string][] = [];
-  const tmux: Tmux = {
-    sessions: () => new Map(Object.entries(quiet)),
-    type: (session, text) => (works ? typed.push([session, text]) > 0 : false),
-    enter: (session) => typed.push([session, "<enter>"]) > 0,
-  };
-  return { tmux, typed };
+function quietTmux(quiet: Record<string, number>, works = true) {
+  const tmux = fakeTmux(quiet);
+  if (!works) tmux.type = () => false;
+  return { tmux: tmux as Tmux, typed: tmux.typed };
 }
 
 function setup(quiet: Record<string, number>, works = true) {
   const home = emptyHome();
   post(home, "nana", { from: "mauro", text: "Start with the test." });
-  return { home, ...fakeTmux(quiet, works) };
+  return { home, ...quietTmux(quiet, works) };
 }
 
 const run = (home: string, tmux: Tmux) => deliver({ home, team, tmux, gapMs: 0, submitWaitMs: 5 });

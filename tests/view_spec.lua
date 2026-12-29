@@ -36,7 +36,7 @@ end
 local function with_view(sessions, run)
   for _, name in ipairs(sessions) do start(name) end
   local leader = require("leader")
-  leader.setup({ tmux = TMUX, interval = 60000 })
+  leader.setup({ tmux = TMUX, wake = false, interval = 60000 })
   local view = assert(leader.open(h.demo))
   local ok, err = xpcall(run, debug.traceback, view, require("leader.view"))
   pcall(require("leader.view").close, view)
@@ -180,7 +180,7 @@ return {
       vim.fn.writefile(vim.fn.readfile(h.demo .. "/.jsmhq/" .. file), copy .. "/.jsmhq/" .. file)
     end
     local leader = require("leader")
-    leader.setup({ tmux = TMUX, interval = 60000 })
+    leader.setup({ tmux = TMUX, wake = false, interval = 60000 })
     local view = assert(leader.open(copy))
     local ui = require("leader.view")
     h.has(lines(view)[1], "1/5 done")
@@ -280,7 +280,7 @@ return {
     start("hq-demo-mauro")
     local leader = require("leader")
     local defaults = vim.deepcopy(leader.config)
-    leader.setup({ tmux = TMUX, interval = 60000, leave = false, interrupt = false, move = false, quiet = {}, close = "Q" })
+    leader.setup({ tmux = TMUX, wake = false, interval = 60000, leave = false, interrupt = false, move = false, quiet = {}, close = "Q" })
     local view = assert(leader.open(h.demo))
     local ok, err = pcall(function()
       h.eq(nil, local_map(view.bufs.lead, "t", "<Esc>"))
@@ -301,7 +301,7 @@ return {
     start("hq-demo-mauro")
     start("hq-demo-nana")
     local leader = require("leader")
-    leader.setup({ tmux = TMUX, interval = 60000 })
+    leader.setup({ tmux = TMUX, wake = false, interval = 60000 })
     local view = assert(leader.open(h.demo))
     local ui = require("leader.view")
     local tab = view.tab
@@ -312,5 +312,80 @@ return {
     h.truthy(alive("hq-demo-mauro"), "the lead keeps running")
     h.truthy(alive("hq-demo-nana"), "nana keeps running")
     stop_server()
+  end },
+
+  { "opening the view wakes the team, and the lead's side says so", function()
+    local log = vim.fn.tempname()
+    local script = ('printf "%%s\\n" "$@" > %s; sleep 0.3; echo "engine: started"'):format(log)
+    local leader = require("leader")
+    leader.setup({ tmux = TMUX, wake = { "sh", "-c", script, "wake", "up" }, interval = 60000 })
+    local view = assert(leader.open(h.demo))
+    local ui = require("leader.view")
+    local ok, err = pcall(function()
+      h.eq(true, view.waking)
+      h.has(text(view.wins.lead), "Waking the team")
+      h.eq(false, ui.wake(view), "it is not woken twice at once")
+      h.truthy(vim.wait(3000, function() return not view.waking end), "waking never ended")
+      h.eq({ "up", h.demo }, vim.fn.readfile(log))
+      h.has(text(view.wins.lead), "Press w on the board to wake the team")
+      h.truthy(local_map(view.board_buf, "n", "w"), "w wakes the team again")
+    end)
+    pcall(ui.close, view)
+    leader.setup({ wake = false })
+    stop_server()
+    vim.cmd("silent! tabonly")
+    if not ok then error(err, 0) end
+  end },
+
+  { "the lead that wakes up is attached and ready to type", function()
+    local command = table.concat(TMUX, " ") .. " new-session -d -s hq-demo-mauro -x 100 -y 30 'while :; do echo tick-lead; sleep 1; done'"
+    local leader = require("leader")
+    leader.setup({ tmux = TMUX, wake = { "sh", "-c", command, "wake" }, interval = 60000 })
+    local view = assert(leader.open(h.demo))
+    local ui = require("leader.view")
+    local ok, err = pcall(function()
+      h.truthy(vim.wait(3000, function() return not view.waking end), "waking never ended")
+      h.eq(true, is_terminal(view.wins.lead))
+      h.eq(view.wins.lead, vim.api.nvim_get_current_win())
+    end)
+    pcall(ui.close, view)
+    leader.setup({ wake = false })
+    stop_server()
+    vim.cmd("silent! tabonly")
+    if not ok then error(err, 0) end
+  end },
+
+  { "who could not wake is said once, in a notice", function()
+    local said = {}
+    local notify = vim.notify
+    vim.notify = function(message, level) said[#said + 1] = { message, level } end
+    local script = 'echo "engine: started"; echo "Nana: failed (sbx did not answer)"; exit 2'
+    local leader = require("leader")
+    leader.setup({ tmux = TMUX, wake = { "sh", "-c", script, "wake" }, interval = 60000 })
+    local view = assert(leader.open(h.demo))
+    local ui = require("leader.view")
+    local ok, err = pcall(function()
+      h.truthy(vim.wait(3000, function() return not view.waking end), "waking never ended")
+      h.eq({ { "leader: Nana: failed (sbx did not answer)", vim.log.levels.WARN } }, said)
+      said = {}
+      view.config.wake = { "/nonexistent/leader" }
+      h.eq(false, ui.wake(view))
+      h.has(said[1][1], "could not run /nonexistent/leader")
+    end)
+    vim.notify = notify
+    pcall(ui.close, view)
+    leader.setup({ wake = false })
+    stop_server()
+    vim.cmd("silent! tabonly")
+    if not ok then error(err, 0) end
+  end },
+
+  { "a view told not to wake anyone starts nothing", function()
+    with_view({}, function(view, ui)
+      h.eq(nil, view.waking)
+      h.eq(false, ui.wake(view))
+      h.has(text(view.wins.lead), "Mauro is not running")
+      h.lacks(text(view.wins.lead), "Waking")
+    end)
   end },
 }

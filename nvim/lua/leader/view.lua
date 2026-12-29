@@ -158,10 +158,11 @@ local function show_lead(view)
   local lead = lead_of(view)
   local session = lead and view.sessions[lead.id]
   local key = session and session.name or false
-  if view.shown.lead == key then
+  local note = view.waking and "Waking the team…" or (view.config.wake and "Press w on the board to wake the team." or nil)
+  if view.shown.lead == key and (key or view.shown.note == note) then
     return
   end
-  view.shown.lead = key
+  view.shown.lead, view.shown.note = key, note
   if session then
     show_terminal(view, "lead", tmux.attach(view.config, session.name, false), lead.name .. " · lead · i types")
   else
@@ -169,7 +170,7 @@ local function show_lead(view)
       "",
       ("  %s is not running."):format(lead and lead.name or "The lead"),
       "",
-      "  Start the team in JSM HQ. This side attaches as soon as the lead runs.",
+      note and ("  " .. note) or "  This side attaches as soon as the lead runs.",
     }, (lead and lead.name or "Lead") .. " · off")
   end
 end
@@ -337,6 +338,46 @@ function M.to_lead(view)
   end
 end
 
+---Wakes the team: starts the engine and every agent that has no session.
+---What already runs is left alone, so this is safe every time the view opens.
+---@param view table
+---@return boolean started
+function M.wake(view)
+  local wake = view.config.wake
+  if not wake or view.waking then
+    return false
+  end
+  local argv = vim.list_extend(vim.deepcopy(wake), { view.root })
+  local ok = pcall(vim.system, argv, { text = true }, vim.schedule_wrap(function(result)
+    view.waking = false
+    if not views[view] then
+      return
+    end
+    local was_off = not view.shown.lead
+    M.refresh(view)
+    if result.code ~= 0 then
+      local failed = {}
+      for line in (result.stdout or ""):gmatch("[^\n]+") do
+        if line:find(": failed", 1, true) then
+          failed[#failed + 1] = line
+        end
+      end
+      local said = #failed > 0 and table.concat(failed, "\n") or vim.trim(result.stderr or "")
+      vim.notify("leader: " .. said, vim.log.levels.WARN)
+    end
+    if was_off and view.shown.lead and api.nvim_get_current_win() == view.wins.board then
+      M.to_lead(view)
+    end
+  end))
+  if not ok then
+    vim.notify(("leader: could not run %s"):format(argv[1]), vim.log.levels.WARN)
+    return false
+  end
+  view.waking = true
+  M.refresh(view)
+  return true
+end
+
 ---Sends a real escape to the lead, the way a person interrupts it.
 ---@param view table
 ---@return boolean sent
@@ -470,6 +511,7 @@ function M.open(root, config, standalone)
     ["["] = function() M.step(view, -1) end,
     p = function() M.open_pr(view) end,
     r = function() M.refresh(view) end,
+    w = function() M.wake(view) end,
   }
   for key, action in pairs(keys) do
     vim.keymap.set("n", key, action, { buffer = board_buf, nowait = true, silent = true })
@@ -493,6 +535,7 @@ function M.open(root, config, standalone)
   else
     api.nvim_set_current_win(board_win)
   end
+  M.wake(view)
   return view
 end
 

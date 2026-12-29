@@ -7,7 +7,17 @@ export type Tmux = {
   type(session: string, text: string): boolean;
   /** Presses Enter in a session. */
   enter(session: string): boolean;
+  /** Starts a session that runs one program in a folder. It ends when the program does. */
+  start(session: string, folder: string, program: string[]): boolean;
+  /** Ends a session and what runs in it. */
+  kill(session: string): boolean;
+  /** The last lines a session shows. */
+  screen(session: string): string;
 };
+
+function quote(word: string): string {
+  return /^[A-Za-z0-9_\-.,:/=@%+]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+}
 
 /** tmux itself. `command` is how to call it, e.g. with a socket of its own. */
 export function realTmux(command: string[] = ["tmux"]): Tmux {
@@ -40,6 +50,20 @@ export function realTmux(command: string[] = ["tmux"]): Tmux {
     },
     enter(session) {
       return run("send-keys", "-t", target(session), "Enter") !== null;
+    },
+    start(session, folder, program) {
+      const command = program.map(quote).join(" ");
+      if (run("new-session", "-d", "-s", session, "-x", "200", "-y", "50", "-c", folder, command) === null) return false;
+      run("set-option", "-t", `=${session}`, "status", "off");
+      run("set-option", "-t", `=${session}`, "mouse", "on");
+      return true;
+    },
+    kill(session) {
+      return run("kill-session", "-t", `=${session}`) !== null;
+    },
+    screen(session) {
+      const text = run("capture-pane", "-p", "-t", target(session)) ?? "";
+      return text.split("\n").filter((line) => line.trim()).slice(-6).join("\n");
     },
   };
 }

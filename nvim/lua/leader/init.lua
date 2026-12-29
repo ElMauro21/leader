@@ -1,6 +1,9 @@
 local M = {}
 
+local home = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h:h:h")
+
 M.config = {
+  wake = { home .. "/bin/leader", "up" },
   tmux = { "tmux" },
   prefixes = { "leader", "hq" },
   interval = 2000,
@@ -14,7 +17,8 @@ M.config = {
   quiet = { "<S-h>", "<S-l>" },
 }
 
----Changes the defaults: the tmux command, the session prefixes, the refresh interval.
+---Changes the defaults: the tmux command, the session prefixes, the refresh interval,
+---the keys, and `wake`: the command that starts the team, or false to start nobody.
 ---@param opts table?
 function M.setup(opts)
   opts = opts or {}

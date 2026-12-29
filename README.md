@@ -11,10 +11,12 @@ and grit.
 | Phase | What | State |
 |---|---|---|
 | 1 | Neovim view: the lead's terminal, the board, the agents live. Reads only. | done |
-| 2 | Own engine: gives the agents the team tools, delivers messages, follows the pull requests, starts the agents | all but starting the agents |
-| 3 | Pull requests, permissions, questions and `review-pr` from the board | not started |
+| 2 | Own engine: gives the agents the team tools, delivers messages, follows the pull requests, starts the agents | done |
+| 3 | What you are asked to do, and who is waiting for you, on the board | not started |
 
-Until phase 2 is whole, JSM HQ still starts the agents.
+`leader` and JSM HQ never run a project at the same time. While HQ serves a project, `leader`
+only shows it. Quit HQ, open the view, and `leader` takes over: the agents HQ left running
+stay as they are.
 
 ## Use
 
@@ -22,7 +24,8 @@ Until phase 2 is whole, JSM HQ still starts the agents.
 bin/leader sa ~/dev/gritbook      # the view: lead on the left, board and one agent on the right
 bin/leader board ~/dev/gritbook   # print the board and the agents in the terminal
 bin/leader lg ~/dev/gritbook      # lazygit in the project
-bin/leader engine ~/dev/gritbook  # serve the team tools, in place of JSM HQ
+bin/leader up ~/dev/gritbook      # wake the team without the view
+bin/leader down ~/dev/gritbook    # send the team home
 ```
 
 The project defaults to the current folder. A project is a repository with
@@ -52,6 +55,7 @@ vim.opt.rtp:prepend(vim.fn.expand("~/dev/leader/nvim"))
 | `[` `]` | previous and next board |
 | `p` | opens the task's pull request in the browser |
 | `r` | reads everything again now (it also refreshes by itself every 2 s) |
+| `w` | wakes the team again, e.g. after `leader down` |
 
 Under the agents, one line explains their symbols: `●` working, `○` idle, `–` off.
 
@@ -118,10 +122,37 @@ require("leader").setup({
 })
 ```
 
+## Waking the team
+
+Opening the view wakes the team, like `leader up`:
+
+1. The engine starts in its own tmux session, `leader-<project>-engine`. Closing Neovim
+   stops nobody.
+2. Every agent without a session gets one, named `hq-<project>-<agent>`, in its own folder
+   (`~/.jsmhq/<project>/<agent>`, cloned from the project the first time).
+   - `"mode": "local"` in `.jsmhq/config.json`: Claude Code runs on this computer.
+   - `"mode": "sandbox"`: it runs inside a Docker sandbox of the same name (`sbx run`), which
+     is made the first time with the CPUs and memory of the config, and found again after.
+3. What already runs is left alone, so opening the view twice starts nothing twice.
+
+Before an agent starts, three files are written in its folder, none of them committed: its
+role (`.jsmhq-role.md`, from `roleMd` in the config plus the team and the rules), the hooks
+that report its turns (`.claude/settings.local.json`; your own hooks are kept) and where the
+team tools are (`.claude/hq-mcp.json`).
+
+A sandbox reaches the sites listed for it in `sandbox.allow`, and the engine. Sites missing
+from the sandbox are added when it starts; none is ever removed, and an agent cannot ask for
+more while it works.
+
+`leader down` ends the sessions, stops the sandboxes (they are kept) and ends the engine.
+`wake = false` in `setup()` makes the view start nobody.
+
+Not supported: agents that use Codex, and per-agent environment files.
+
 ## The engine
 
-`bin/leader engine [project]` serves the team tools to the agents of one project, on this
-computer only. It is TypeScript that Node 24 runs as it is: nothing to install or build.
+The engine serves the team tools to the agents of one project, on this computer only
+(`bin/leader engine [project]` runs it in the foreground). It is TypeScript that Node 24 runs as it is: nothing to install or build.
 
 It takes the place of JSM HQ without the agents noticing:
 
@@ -147,8 +178,8 @@ token (`leader-inbox.json`, `leader-turns.json`). It can stop and start at any t
 A message is one of three things: what an agent sends with `send_message`, the notice that
 a task was assigned, and the word to the lead that a task is blocked, in review or done.
 
-The hooks of each agent's session (the ones JSM HQ wrote in its `.claude/settings.local.json`)
-call the engine, and that is how it knows whether an agent is in the middle of a turn.
+The hooks of each agent's session, written when it starts, call the engine, and that is how
+it knows whether an agent is in the middle of a turn.
 
 - An agent waiting at its prompt gets the message typed into its tmux session, once the
   terminal has been still for 3 seconds. Your own typing counts as movement, so a message
@@ -173,7 +204,6 @@ request belongs to the task whose id opens its title, as in `[DMO-T03] feat(ui):
 The first look at a project only updates the board. What it has seen is kept in
 `leader-prs.json`, beside the token.
 
-Not yet: starting the agents.
 
 ## Tests
 
@@ -207,6 +237,9 @@ engine/src/inbox.ts         the messages that wait for each agent
 engine/src/turns.ts         what the hooks say: who is in the middle of a turn
 engine/src/deliver.ts       types the waiting messages; tmux.ts is how
 engine/src/github.ts        follows the pull requests
+engine/src/launch.ts        wakes the team and sends it home; cli.ts is `leader up` and `down`
+engine/src/agentFiles.ts    the role, the hooks and the tools' address in an agent's folder
+engine/src/sbx.ts           Docker Sandboxes: which exist and what they may reach
 engine/src/mcp.ts           answers the protocol the agents speak
 engine/src/server.ts        the HTTP server; main.ts is `leader engine`
 tests/                      specs, a small runner and the demo project
