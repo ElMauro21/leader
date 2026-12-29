@@ -6,6 +6,10 @@ local function demo()
   return assert(project.load(h.demo))
 end
 
+local function row(lines, text)
+  return select(2, h.line_with(lines, text))
+end
+
 local SESSIONS = { nana = { age = 2 }, camilin = { age = 400 } }
 
 return {
@@ -229,6 +233,52 @@ return {
     h.eq(#plain.lines + 2, #idle.lines)
     local running = board.render(demo(), { width = 60, review = "running" })
     h.has(running.lines[1], "running · <CR> returns")
+  end },
+
+  { "the pull requests to review come under the agents, in order, each with its state", function()
+    local reviews = {
+      { number = 93, title = "[GEM-T11] feat(ui): ask Grit who I want to be", task = "GEM-T11", state = "ready", after = {} },
+      { number = 94, title = "[GEM-T08] feat(ui): show the phrase", task = "GEM-T08", state = "wait", after = { { number = 93, why = "shares 2 files" }, { number = 90, why = "depends on it" } } },
+      { number = 95, title = "[GEM-T09] feat(ui): later", task = "GEM-T09", state = "conflict", after = {} },
+      { number = 101, title = "chore: no task here", state = "draft", after = {} },
+    }
+    local out = board.render(demo(), { width = 90, reviews = reviews })
+    local head = row(out.lines, "Pull requests")
+    h.truthy(head > row(out.lines, "Agents"), "under the agents")
+    h.has(out.lines[head], "<CR> review · p browser")
+    h.lacks(out.lines[head], "ago")
+    h.has(out.lines[head + 1], " 1  #93   GEM-T11  feat(ui): ask Grit who I want to be")
+    h.has(out.lines[head + 1], "ready")
+    h.lacks(out.lines[head + 1], "[GEM-T11]")
+    h.has(out.lines[head + 2], "after #93: shares 2 files +1")
+    h.has(out.lines[head + 3], "conflicts")
+    h.has(out.lines[head + 4], " 4  #101")
+    h.has(out.lines[head + 4], "draft")
+    h.eq({ kind = "pr", id = 94 }, out.items[head + 2])
+    h.eq(nil, out.items[head])
+  end },
+
+  { "a narrow board keeps the order and drops the reason", function()
+    local reviews = { { number = 94, title = "[GEM-T08] feat(ui): show the phrase", task = "GEM-T08", state = "wait", after = { { number = 93, why = "shares 2 files" } } } }
+    local out = board.render(demo(), { width = 40, reviews = reviews })
+    local row = out.lines[row(out.lines, "#94")]
+    h.has(row, "after #93")
+    h.lacks(row, "shares")
+    h.truthy(vim.fn.strdisplaywidth(row) <= 40, "it fits: " .. row)
+  end },
+
+  { "without pull requests there is no such section, and an old reading says its age", function()
+    for _, line in ipairs(board.render(demo(), { width = 60 }).lines) do
+      h.lacks(line, "Pull requests")
+    end
+    for _, line in ipairs(board.render(demo(), { width = 60, reviews = {} }).lines) do
+      h.lacks(line, "Pull requests")
+    end
+    local reviews = { { number = 93, title = "feat: a", state = "ready", after = {} } }
+    local fresh = board.render(demo(), { width = 70, reviews = reviews, reviews_age = 30 })
+    h.lacks(fresh.lines[row(fresh.lines, "Pull requests")], "ago")
+    local old = board.render(demo(), { width = 70, reviews = reviews, reviews_age = 400 })
+    h.has(old.lines[row(old.lines, "Pull requests")], "read 6m ago")
   end },
 
   { "the task detail lists what the lead wrote", function()

@@ -28,6 +28,8 @@ end
 local out = board.render(loaded, {
   asks = needs.asks,
   asking = needs.asking,
+  reviews = needs.reviews,
+  reviews_age = needs.reviews_at and math.max(0, os.time() - needs.reviews_at) or nil,
   width = math.min(columns, 100),
   board_id = _G.arg and _G.arg[2],
   sessions = sessions,

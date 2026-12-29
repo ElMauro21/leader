@@ -57,7 +57,8 @@ vim.opt.rtp:prepend(vim.fn.expand("~/dev/leader/nvim"))
 | `<CR>` on a task | opens what the lead wrote for it (`q` closes) |
 | `i` | goes to the lead's terminal, ready to type |
 | `[` `]` | previous and next board |
-| `p` | opens the task's pull request in the browser |
+| `<CR>` under "Pull requests" | reviews that pull request |
+| `p` | opens the pull request of the task, or of the line under "Pull requests", in the browser |
 | `r` | reads everything again now (it also refreshes by itself every 2 s) |
 | `w` | wakes the team again, e.g. after `leader down` |
 | `<CR>` under "For you" | opens what an agent asked of you, with a box for your answer |
@@ -82,6 +83,40 @@ asks for the next one; Enter alone leaves and the terminal closes.
 - Closing the view ends a review that is still running.
 - `review-pr` is found on your `PATH`; `LEADER_REVIEW` names another command. Only a number
   ever reaches it.
+
+### Which pull request to review first
+
+Under the agents, "Pull requests" lists the open ones in the order to review them. `<CR>` on
+one reviews it; `p` opens it in the browser.
+
+```
+Pull requests  <CR> review · p browser
+ 1  #93  GEM-T11  feat(ui): ask Grit who I want to be         ready
+ 2  #94  GEM-T08  feat(ui): show the phrase               after #93
+ 3  #95  GEM-T09  feat(ui): find the last analysis        conflicts
+```
+
+| It says | Means |
+|---|---|
+| `ready` | nothing open has to be merged before it |
+| `after #93` | merge #93 first. When there is room it says why |
+| `conflicts` | it has conflicts with its base. The engine already told its author |
+| `draft` | its author has not finished it |
+
+One goes after another when:
+
+- its description says `Depends on #93`,
+- it is built on the other's commits,
+- its task needs the other's task on the board, or
+- it changes a file that an older one changes too.
+
+The order does not make a conflict disappear. Merging the older one first leaves it on the
+newer branch, where its author is told to fix it before you review.
+
+The engine works this out each time it looks at GitHub, every 30 seconds, and keeps it in
+`~/.jsmhq/<project>/leader-reviews.json`. The section is not there while nothing is open.
+When the engine stops looking, the title says how old the reading is. Thirty open pull
+requests are read at most.
 
 ### What an agent's line says
 
@@ -353,6 +388,7 @@ engine/src/turns.ts         what the hooks say: who is in the middle of a turn, 
 engine/src/asks.ts          what the agents asked of you, and your answer
 engine/src/deliver.ts       types the waiting messages; tmux.ts is how
 engine/src/github.ts        follows the pull requests
+engine/src/reviews.ts       puts the open pull requests in the order to review them
 engine/src/launch.ts        wakes the team and sends it home
 engine/src/cli.ts           `leader up`, `down`, `done` and `dismiss`
 engine/src/agentFiles.ts    the role, the hooks and the tools' address in an agent's folder

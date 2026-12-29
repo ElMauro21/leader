@@ -336,6 +336,8 @@ local function draw(view)
     asks = view.needs.asks,
     asking = view.needs.asking,
     review = review_state(view),
+    reviews = view.needs.reviews,
+    reviews_age = view.needs.reviews_at and math.max(0, os.time() - view.needs.reviews_at) or nil,
   })
   if not vim.deep_equal(out.lines, view.lines) then
     vim.bo[view.board_buf].modifiable = true
@@ -510,11 +512,19 @@ end
 ---keeps running. Opening it again goes back to the same review. It closes by itself when
 ---the command ends well, and stays to be read when it does not.
 ---@param view table
+---@param number integer? the pull request to start with, when no review is running yet
 ---@return boolean opened
-function M.open_review(view)
+function M.open_review(view, number)
   local argv = view.config.review
   if not argv then
     return false
+  end
+  if number then
+    if view.review and terminal_runs(view.review.buf) then
+      say("A review is already running: it is shown as you left it.")
+    else
+      argv = vim.list_extend(vim.deepcopy(argv), { ".", tostring(number) })
+    end
   end
   close_agent(view)
   hide_review(view)
@@ -700,6 +710,10 @@ function M.select(view)
   end
   if item.kind == "review" then
     M.open_review(view)
+    return
+  end
+  if item.kind == "pr" then
+    M.open_review(view, item.id)
     return
   end
   if item.kind == "task" then
@@ -946,7 +960,14 @@ end
 ---@param view table
 function M.open_pr(view)
   local item = item_under_cursor(view)
-  if not item or item.kind ~= "task" or not view.project.repo then
+  if not item or not view.project.repo then
+    return
+  end
+  if item.kind == "pr" then
+    vim.ui.open(("https://github.com/%s/pull/%d"):format(view.project.repo, item.id))
+    return
+  end
+  if item.kind ~= "task" then
     return
   end
   for _, task in ipairs(view.project.tasks) do
