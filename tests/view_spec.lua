@@ -48,7 +48,7 @@ end
 local function with_view(sessions, run, opts)
   for _, name in ipairs(sessions) do start(name) end
   local leader = require("leader")
-  leader.setup(vim.tbl_extend("force", { tmux = TMUX, wake = false, settle = false, homes = HOMES, interval = 60000 }, opts or {}))
+  leader.setup(vim.tbl_extend("force", { tmux = TMUX, wake = false, settle = false, review = false, homes = HOMES, interval = 60000 }, opts or {}))
   local view = assert(leader.open(h.demo))
   local ok, err = xpcall(run, debug.traceback, view, require("leader.view"))
   pcall(require("leader.view").close, view)
@@ -799,6 +799,98 @@ return {
     end, { wheel = false, scroll = false })
     vim.o.mouse = before
     if not ok then error(err, 0) end
+  end },
+
+  { "the board starts with the review of a pull request, and Enter opens it in the project's folder", function()
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      h.has(lines(view)[1], "Review PR")
+      h.has(lines(view)[1], "<CR> picks one")
+      h.eq("review", view.items[1].kind)
+      h.has(lines(view)[3], "Demo board")
+      vim.api.nvim_set_current_win(view.wins.board)
+      vim.api.nvim_win_set_cursor(view.wins.board, { 1, 0 })
+      ui.select(view)
+      local shown = assert(view.review, "the review is open")
+      h.eq(shown.win, vim.api.nvim_get_current_win())
+      h.eq("editor", vim.api.nvim_win_get_config(shown.win).relative)
+      vim.wait(3000, function() return text(shown.win):find("which one?", 1, true) ~= nil end, 50)
+      h.has(text(shown.win), "in " .. vim.uv.fs_realpath(h.demo))
+      h.eq(nil, local_map(shown.buf, "t", "<Esc>"), "escape goes to what runs there, e.g. the diff's Neovim")
+      h.truthy(local_map(shown.buf, "t", "<C-\\><C-l>"), "the key to the board is kept")
+      h.has(lines(view)[1], "running")
+    end, { review = { "sh", "-c", "echo in $(pwd -P); printf 'which one? '; read n; echo reviewing $n; read go" } })
+  end },
+
+  { "going to the board puts the review away and it keeps running; Enter goes back to it", function()
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      ui.open_review(view)
+      local buf, job = view.review.buf, vim.b[view.review.buf].terminal_job_id
+      vim.wait(3000, function() return text(view.review.win):find("which one?", 1, true) ~= nil end, 50)
+      local_map(buf, "t", "<C-\\><C-l>").callback()
+      h.eq(view.wins.board, vim.api.nvim_get_current_win())
+      h.eq(nil, view.review.win, "its window is away")
+      h.eq(-1, vim.fn.jobwait({ job }, 0)[1], "what runs in it goes on")
+      h.has(lines(view)[1], "running · <CR> returns")
+      vim.api.nvim_win_set_cursor(view.wins.board, { 1, 0 })
+      ui.select(view)
+      h.eq(buf, view.review.buf, "the same review")
+      h.eq(buf, vim.api.nvim_win_get_buf(view.review.win))
+      vim.fn.chansend(job, "92\n")
+      vim.wait(3000, function() return text(view.review.win):find("reviewing 92", 1, true) ~= nil end, 50)
+      h.has(text(view.review.win), "reviewing 92")
+    end, { review = { "sh", "-c", "printf 'which one? '; read n; echo reviewing $n; read go" } })
+  end },
+
+  { "a review that ends well closes by itself, back on the board", function()
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      ui.open_review(view)
+      local buf, job = view.review.buf, vim.b[view.review.buf].terminal_job_id
+      vim.fn.chansend(job, "\n")
+      vim.wait(3000, function() return view.review == nil end, 50)
+      h.eq(nil, view.review)
+      h.eq(false, vim.api.nvim_buf_is_valid(buf))
+      h.eq(view.wins.board, vim.api.nvim_get_current_win())
+      h.has(lines(view)[1], "<CR> picks one")
+    end, { review = { "sh", "-c", "read n" } })
+  end },
+
+  { "a review that fails stays to be read, and the next one starts afresh", function()
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      ui.open_review(view)
+      local buf, win = view.review.buf, view.review.win
+      vim.wait(3000, function() return vim.fn.jobwait({ vim.b[buf].terminal_job_id }, 0)[1] ~= -1 end, 50)
+      vim.wait(300)
+      h.eq(buf, view.review and view.review.buf, "it stays")
+      h.has(text(win), "review-pr is not on your PATH")
+      h.has(lines(view)[1], "<CR> picks one")
+      ui.to_board(view)
+      ui.open_review(view)
+      h.truthy(view.review.buf ~= buf, "a new terminal")
+      h.eq(false, vim.api.nvim_buf_is_valid(buf))
+    end, { review = { "sh", "-c", "echo review-pr is not on your PATH; exit 1" } })
+  end },
+
+  { "an agent's terminal and the review are never open together, and closing the view ends the review", function()
+    local job
+    with_view({ "hq-demo-mauro", "hq-demo-nana" }, function(view, ui)
+      ui.open_review(view)
+      job = vim.b[view.review.buf].terminal_job_id
+      ui.open_agent(view, "nana")
+      h.eq(nil, view.review.win)
+      h.truthy(view.agent)
+      ui.open_review(view)
+      h.eq(nil, view.agent)
+      h.truthy(view.review.win)
+    end, { review = { "sh", "-c", "read n" } })
+    h.truthy(vim.fn.jobwait({ job }, 1000)[1] ~= -1, "the review ended with the view")
+  end },
+
+  { "without a review command the board has no such line", function()
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      h.lacks(lines(view)[1], "Review PR")
+      h.eq(false, ui.open_review(view))
+      h.eq(nil, view.review)
+    end)
   end },
 
   { "interrupting an agent that is off does nothing", function()

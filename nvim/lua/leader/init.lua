@@ -5,6 +5,7 @@ local home = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h:h:h
 M.config = {
   wake = { home .. "/bin/leader", "up" },
   settle = { home .. "/bin/leader" },
+  review = { home .. "/bin/leader", "review" },
   homes = vim.fn.expand("~/.jsmhq"),
   tmux = { "tmux" },
   prefixes = { "leader", "hq" },
@@ -29,7 +30,8 @@ M.config = {
 ---Changes the defaults: the tmux command, the session prefixes, the refresh interval,
 ---the keys, `wake`: the command that starts the team, or false to start nobody, `settle`:
 ---the command that answers what an agent asked of you, and `homes`: the folder that holds
----what the engine keeps for each project. `models` and `efforts` are what `m` and `e` offer
+---what the engine keeps for each project. `review` is the command behind "Review a pull
+---request" on the board, run in the project's folder; false takes the line away. `models` and `efforts` are what `m` and `e` offer
 ---on the board; false takes the key away. `scroll` holds the keys that move through an
 ---agent's conversation, and `wheel` lets the mouse wheel do it while the cursor is in a
 ---terminal of the view.

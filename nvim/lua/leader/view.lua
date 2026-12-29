@@ -264,6 +264,54 @@ local function session_for(view, agent_id)
   return session, agent
 end
 
+---Opens a window over the view for `buf`, at the share of the screen `agent_size` names.
+local function float(view, buf, title)
+  local share = view.config.agent_size
+  local width = math.max(20, math.min(vim.o.columns - 2, math.floor(vim.o.columns * share)))
+  local height = math.max(5, math.min(vim.o.lines - 4, math.floor(vim.o.lines * share)))
+  return api.nvim_open_win(buf, true, {
+    relative = "editor",
+    width = width,
+    height = height,
+    row = math.max(0, math.floor((vim.o.lines - height) / 2) - 1),
+    col = math.max(0, math.floor((vim.o.columns - width) / 2)),
+    border = "rounded",
+    style = "minimal",
+    title = title,
+  })
+end
+
+local function review_state(view)
+  if not view.config.review then
+    return nil
+  end
+  return view.review and terminal_runs(view.review.buf) and "running" or "idle"
+end
+
+---Puts the review's window away. What runs in it keeps running.
+local function hide_review(view)
+  local shown = view.review
+  if shown and shown.win then
+    if api.nvim_win_is_valid(shown.win) then
+      pcall(api.nvim_win_close, shown.win, true)
+    end
+    shown.win = nil
+  end
+end
+
+---Ends the review: its window, its terminal and whatever still runs in it.
+local function end_review(view)
+  local shown = view.review
+  if not shown then
+    return
+  end
+  hide_review(view)
+  view.review = nil
+  if api.nvim_buf_is_valid(shown.buf) then
+    pcall(api.nvim_buf_delete, shown.buf, { force = true })
+  end
+end
+
 local function close_agent(view)
   local shown = view.agent
   if not shown then
@@ -287,6 +335,7 @@ local function draw(view)
     working_seconds = view.config.working_seconds,
     asks = view.needs.asks,
     asking = view.needs.asking,
+    review = review_state(view),
   })
   if not vim.deep_equal(out.lines, view.lines) then
     vim.bo[view.board_buf].modifiable = true
@@ -320,6 +369,7 @@ local function release(view)
   end
   views[view] = nil
   close_agent(view)
+  end_review(view)
   close_ask(view)
   sync_mouse()
   for _, buf in ipairs({ view.bufs.lead, view.board_buf }) do
@@ -427,20 +477,9 @@ function M.open_agent(view, agent_id)
     return false
   end
   close_agent(view)
-  local share = view.config.agent_size
-  local width = math.max(20, math.min(vim.o.columns - 2, math.floor(vim.o.columns * share)))
-  local height = math.max(5, math.min(vim.o.lines - 4, math.floor(vim.o.lines * share)))
+  hide_review(view)
   local buf = api.nvim_create_buf(false, false)
-  local win = api.nvim_open_win(buf, true, {
-    relative = "editor",
-    width = width,
-    height = height,
-    row = math.max(0, math.floor((vim.o.lines - height) / 2) - 1),
-    col = math.max(0, math.floor((vim.o.columns - width) / 2)),
-    border = "rounded",
-    style = "minimal",
-    title = (" %s · i types · %s closes "):format(agent.name, view.config.close or "q"),
-  })
+  local win = float(view, buf, (" %s · i types · %s closes "):format(agent.name, view.config.close or "q"))
   view.agent = { win = win, buf = buf, id = agent.id }
   vim.fn.jobstart(tmux.attach(view.config, session.name), { term = true })
   terminal_keys(view, buf, agent.id)
@@ -461,6 +500,83 @@ function M.open_agent(view, agent_id)
     end,
   })
   vim.cmd.startinsert()
+  return true
+end
+
+---Opens the review of a pull request over the view: a terminal in the project's folder that
+---runs the `review` command, which asks for the number and hands over to the team's own
+---review-pr. Every key goes to it, so the Neovim it opens for the diff works as usual; only
+---the key that goes to the board is kept, and it puts the window away while the review
+---keeps running. Opening it again goes back to the same review. It closes by itself when
+---the command ends well, and stays to be read when it does not.
+---@param view table
+---@return boolean opened
+function M.open_review(view)
+  local argv = view.config.review
+  if not argv then
+    return false
+  end
+  close_agent(view)
+  hide_review(view)
+  if view.review and not terminal_runs(view.review.buf) then
+    end_review(view)
+  end
+  local shown = view.review
+  local buf = shown and shown.buf or api.nvim_create_buf(false, false)
+  local title = " Review a pull request "
+  if view.config.to_board then
+    title = (" Review a pull request · %s goes to the board, the review keeps running "):format(view.config.to_board)
+  end
+  local win = float(view, buf, title)
+  if shown then
+    shown.win = win
+  else
+    view.review = { buf = buf, win = win }
+    vim.fn.jobstart(argv, {
+      term = true,
+      cwd = view.project.root,
+      on_exit = function(_, code)
+        vim.schedule(function()
+          if not views[view] or not view.review or view.review.buf ~= buf then
+            return
+          end
+          if code == 0 then
+            local inside = api.nvim_get_current_buf() == buf
+            end_review(view)
+            if inside and alive(view) then
+              vim.cmd.stopinsert()
+              api.nvim_set_current_win(view.wins.board)
+            end
+          end
+          M.refresh(view)
+        end)
+      end,
+    })
+    if view.config.to_board then
+      vim.keymap.set("t", view.config.to_board, function()
+        M.to_board(view)
+      end, { buffer = buf, silent = true, desc = "Leader: go to the board, the review keeps running" })
+    end
+    vim.keymap.set("n", view.config.close or "q", function()
+      M.to_board(view)
+    end, { buffer = buf, nowait = true, silent = true, desc = "Leader: put the review away" })
+    for _, key in ipairs(view.config.quiet or {}) do
+      vim.keymap.set("n", key, "<Nop>", { buffer = buf, nowait = true, silent = true })
+    end
+    api.nvim_create_autocmd("WinLeave", {
+      buffer = buf,
+      callback = function()
+        vim.schedule(function()
+          local now = view.review
+          if now and now.buf == buf and now.win and api.nvim_get_current_win() ~= now.win then
+            hide_review(view)
+          end
+        end)
+      end,
+    })
+  end
+  vim.cmd.startinsert()
+  M.refresh(view)
   return true
 end
 
@@ -580,6 +696,10 @@ end
 function M.select(view)
   local item = item_under_cursor(view)
   if not item then
+    return
+  end
+  if item.kind == "review" then
+    M.open_review(view)
     return
   end
   if item.kind == "task" then
@@ -807,6 +927,7 @@ end
 function M.to_board(view)
   vim.cmd.stopinsert()
   close_agent(view)
+  hide_review(view)
   api.nvim_set_current_win(view.wins.board)
 end
 

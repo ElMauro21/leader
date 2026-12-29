@@ -217,6 +217,20 @@ return {
     h.eq("2d", board.duration(200000))
   end },
 
+  { "the review of a pull request comes first, only when asked for, and says when one runs", function()
+    local plain = board.render(demo(), { width = 60 })
+    h.eq("board", plain.items[1].kind)
+    local idle = board.render(demo(), { width = 60, review = "idle" })
+    h.has(idle.lines[1], "Review PR")
+    h.has(idle.lines[1], "<CR> picks one")
+    h.eq("review", idle.items[1].kind)
+    h.eq("", idle.lines[2])
+    h.eq("board", idle.items[3].kind)
+    h.eq(#plain.lines + 2, #idle.lines)
+    local running = board.render(demo(), { width = 60, review = "running" })
+    h.has(running.lines[1], "running · <CR> returns")
+  end },
+
   { "the task detail lists what the lead wrote", function()
     local lines = board.detail(demo(), "DMO-T02")
     h.line_with(lines, "DMO-T02")
