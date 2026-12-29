@@ -270,6 +270,37 @@ return {
     end)
   end },
 
+  { "an agent's terminal can be typed into, like the lead's", function()
+    start("hq-demo-nana", "exec cat -v")
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      local buf = view.bufs.live
+      h.eq({}, vim.api.nvim_get_autocmds({ event = "TermEnter", buffer = buf }))
+      h.truthy(local_map(buf, "t", "<Esc>"), "escape leaves typing there too")
+      h.truthy(local_map(buf, "n", "<leader><Esc>"), "and it can be interrupted")
+      h.has(vim.api.nvim_get_option_value("winbar", { win = view.wins.live }), "Nana · live · i types")
+
+      vim.api.nvim_set_current_win(view.wins.live)
+      local job = vim.b[buf].terminal_job_id
+      vim.api.nvim_chan_send(job, "/model opus")
+      local function screen()
+        return tmux("capture-pane", "-p", "-t", "=hq-demo-nana:").stdout
+      end
+      vim.wait(3000, function() return screen():find("/model opus", 1, true) ~= nil end, 50)
+      h.has(screen(), "/model opus")
+
+      h.eq(true, ui.interrupt(view, "live"))
+      vim.wait(3000, function() return screen():find("^[", 1, true) ~= nil end, 50)
+      h.has(screen(), "/model opus^[")
+      h.lacks(tmux("capture-pane", "-p", "-t", "=hq-demo-mauro:").stdout, "^[")
+    end)
+  end },
+
+  { "interrupting an agent that is off does nothing", function()
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      h.eq(false, ui.interrupt(view, "live"))
+    end)
+  end },
+
   { "interrupting a lead that is off does nothing", function()
     with_view({ "hq-demo-nana" }, function(view, ui)
       h.eq(false, ui.interrupt(view))

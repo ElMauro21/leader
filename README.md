@@ -61,25 +61,25 @@ Under the agents, one line explains their symbols: `●` working, `○` idle, `�
 
 ### Moving around
 
-You type only in the lead's terminal. The view opens there, ready to type.
+The view opens in the lead's terminal, ready to type. The agent shown below can be typed
+into the same way, e.g. to change its model with `/model`.
 
 | Where | Key | Does |
 |---|---|---|
-| the lead, typing | `<Esc>` | stops typing. What you wrote stays in the lead's prompt |
-| the lead, typing | `<C-\><C-l>` | goes to the board |
-| the lead, not typing | `i` | types again |
-| the lead, not typing | `<leader><Esc>` | sends a real escape to the lead, to interrupt it |
+| the lead or an agent, typing | `<Esc>` | stops typing. What you wrote stays in its prompt |
+| the lead or an agent, typing | `<C-\><C-l>` | goes to the board |
+| the lead or an agent, not typing | `i` | types again |
+| the lead or an agent, not typing | `<leader><Esc>` | sends it a real escape: to interrupt it, or to close one of its own menus |
 | any pane, not typing | `sh` `sj` `sk` `sl` | goes to the pane on that side |
 | any pane, not typing | `q` | closes the view. The agents keep running |
 | the board | `i` | goes to the lead, typing |
 
-Landing on the lead never starts typing by itself: press `i`.
+Landing on a terminal never starts typing by itself: press `i`.
 
-The lead no longer receives `<Esc>` while you type, because that key now belongs to Neovim.
+An agent no longer receives `<Esc>` while you type, because that key now belongs to Neovim.
 `<leader><Esc>` is how it still gets one.
 
 `<S-h>` and `<S-l>` do nothing inside the view, so a pane never swaps its buffer for a file.
-The agent pane is view only: it drops out of terminal mode by itself.
 
 `leader sa` makes the view the whole editor, so `q` quits Neovim. `:Leader` inside a session
 opens a tab and `q` closes only that tab.

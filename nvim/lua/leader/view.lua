@@ -116,30 +116,21 @@ local function show_terminal(view, pane, argv, label)
   api.nvim_buf_call(buf, function()
     vim.fn.jobstart(argv, { term = true })
   end)
-  if pane == "live" then
-    api.nvim_create_autocmd("TermEnter", {
-      buffer = buf,
-      callback = function()
-        vim.schedule(vim.cmd.stopinsert)
-      end,
-    })
-  else
-    local config = view.config
-    if config.to_board then
-      vim.keymap.set("t", config.to_board, function()
-        M.to_board(view)
-      end, { buffer = buf, silent = true, desc = "Leader: go to the board" })
-    end
-    if config.leave then
-      vim.keymap.set("t", config.leave, function()
-        vim.cmd.stopinsert()
-      end, { buffer = buf, silent = true, desc = "Leader: stop typing, keep what was written" })
-    end
-    if config.interrupt then
-      vim.keymap.set("n", config.interrupt, function()
-        M.interrupt(view)
-      end, { buffer = buf, silent = true, desc = "Leader: send a real escape to the lead" })
-    end
+  local config = view.config
+  if config.to_board then
+    vim.keymap.set("t", config.to_board, function()
+      M.to_board(view)
+    end, { buffer = buf, silent = true, desc = "Leader: go to the board" })
+  end
+  if config.leave then
+    vim.keymap.set("t", config.leave, function()
+      vim.cmd.stopinsert()
+    end, { buffer = buf, silent = true, desc = "Leader: stop typing, keep what was written" })
+  end
+  if config.interrupt then
+    vim.keymap.set("n", config.interrupt, function()
+      M.interrupt(view, pane)
+    end, { buffer = buf, silent = true, desc = "Leader: send a real escape to this agent" })
   end
   plain(view.wins[pane])
   if typing and vim.bo[api.nvim_get_current_buf()].buftype == "terminal" then
@@ -187,7 +178,7 @@ local function show_live(view)
   end
   view.shown.live = key
   if session then
-    show_terminal(view, "live", tmux.attach(view.config, session.name, true), agent.name .. " · live · view only")
+    show_terminal(view, "live", tmux.attach(view.config, session.name, true), agent.name .. " · live · i types")
   else
     show_message(view, "live", { "", ("  %s is not running."):format(agent.name) }, agent.name .. " · off")
   end
@@ -378,12 +369,18 @@ function M.wake(view)
   return true
 end
 
----Sends a real escape to the lead, the way a person interrupts it.
+---Sends a real escape to an agent, the way a person interrupts it.
 ---@param view table
+---@param pane string? "live" for the agent shown below; the lead otherwise
 ---@return boolean sent
-function M.interrupt(view)
-  local lead = lead_of(view)
-  local session = lead and view.sessions[lead.id]
+function M.interrupt(view, pane)
+  local agent
+  if pane == "live" then
+    agent = agent_of(view, view.selected)
+  else
+    agent = lead_of(view)
+  end
+  local session = agent and view.sessions[agent.id]
   return session ~= nil and tmux.send(view.config, session.name, "Escape")
 end
 
