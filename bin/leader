@@ -11,6 +11,7 @@ leader: your team of agents, in the terminal.
   leader sa [project]              open the team view in Neovim (lead, board, agents)
   leader board [project] [board]   print the board and the agents here
   leader lg [project]              open lazygit in the project
+  leader review [project] [pr]     review a pull request with your review-pr; without a number it lists them and asks
   leader up [project]              wake the team: the engine and every agent that is not running
   leader down [project]            send the team home: end the agents, stop their sandboxes, end the engine
   leader engine [project]          serve the team tools here, in the foreground (up does it for you)
@@ -42,6 +43,10 @@ case "$command" in
   lg)
     cd "${1:-.}"
     exec lazygit
+    ;;
+  review)
+    cd "${1:-.}"
+    exec sh "$here/scripts/review.sh" "${2:-}"
     ;;
   help | -h | --help)
     usage

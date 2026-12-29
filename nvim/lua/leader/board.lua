@@ -21,6 +21,8 @@ local LEGEND = "● working · ○ idle · ◆ needs you · ✗ ended, w wakes �
 local ASK_KEYS = "<CR> answer · d done · x not doing"
 local WAITS = "  waits"
 local AGENT_KEYS = "<CR> terminal · m model · e effort"
+local REVIEW = { idle = "<CR> picks one", running = "running · <CR> returns" }
+local REVIEW_TITLE = "▸ Review PR"
 local KEYS = "<CR> open · i lead · [ ] board · p PR · r refresh · q close"
 local ROLE_WIDTH = 26
 local LABEL_WIDTH = 9
@@ -298,13 +300,24 @@ end
 
 ---Draws the board and the team as text.
 ---@param project table
----@param opts { width: integer?, board_id: string?, sessions: table?, shells: table<string, integer>?, working_seconds: integer? }?
+---@param opts { width: integer?, board_id: string?, sessions: table?, shells: table<string, integer>?, working_seconds: integer?, review: "idle"|"running"|nil }?
 ---@return { lines: string[], marks: table[], items: table<integer, { kind: string, id: string }>, board_id: string? }
 function M.render(project, opts)
   opts = opts or {}
   local columns = opts.width or 60
   local out = builder()
   local board, index, total = find(project, opts.board_id)
+
+  if opts.review then
+    local hint = REVIEW[opts.review] or REVIEW.idle
+    local title = fit(REVIEW_TITLE, columns - width(hint) - 2)
+    out.add({
+      { title, opts.review == "running" and "LeaderProgress" or "LeaderReview" },
+      { string.rep(" ", math.max(2, columns - width(title) - width(hint))) },
+      { hint, "LeaderMuted" },
+    }, { kind = "review" })
+    out.add()
+  end
 
   if board then
     local tasks = M.tasks(project, board.id)

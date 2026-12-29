@@ -24,6 +24,7 @@ stay as they are.
 bin/leader sa ~/dev/gritbook      # the view: lead on the left, board on the right
 bin/leader board ~/dev/gritbook   # print the board and the agents in the terminal
 bin/leader lg ~/dev/gritbook      # lazygit in the project
+bin/leader review ~/dev/gritbook  # review a pull request with your team's review-pr
 bin/leader up ~/dev/gritbook      # wake the team without the view
 bin/leader down ~/dev/gritbook    # send the team home
 ```
@@ -49,6 +50,7 @@ vim.opt.rtp:prepend(vim.fn.expand("~/dev/leader/nvim"))
 
 | Key | Does |
 |---|---|
+| `<CR>` on "Review PR" | opens the review of a pull request over the view |
 | `<CR>` on an agent | opens its terminal over the view; on the lead, jumps to its terminal |
 | `m` on an agent | picks its model: it is told `/model <name>` |
 | `e` on an agent | picks its effort: it is told `/effort <level>` |
@@ -64,6 +66,22 @@ vim.opt.rtp:prepend(vim.fn.expand("~/dev/leader/nvim"))
 
 Under the agents, one line explains their symbols: `●` working, `○` idle, `◆` needs you,
 `✗` ended, `–` off.
+
+### Reviewing a pull request
+
+The board starts with "Review PR". `<CR>` on it opens a terminal over the view, in the
+project's folder, that lists the open pull requests and asks for a number. The number goes
+to your team's own `review-pr`, which does the rest as it always has: its checks, Enter to
+open the diff in Neovim, and the question to merge when you leave the diff. When it ends it
+asks for the next one; Enter alone leaves and the terminal closes.
+
+- Every key goes to that terminal, `<Esc>` included, so the Neovim that shows the diff works
+  as usual inside it.
+- `<C-\><C-l>` goes to the board and the review keeps running: the line says `running`, and
+  `<CR>` on it goes back to where you left it.
+- Closing the view ends a review that is still running.
+- `review-pr` is found on your `PATH`; `LEADER_REVIEW` names another command. Only a number
+  ever reaches it.
 
 ### What an agent's line says
 
@@ -193,6 +211,7 @@ require("leader").setup({
   efforts = { "low", "medium", "high", "xhigh", "max" },   -- what e offers; false takes the key away
   wake = { "~/dev/leader/bin/leader", "up" },  -- starts the team when the view opens; false to start nobody
   settle = { "~/dev/leader/bin/leader" },      -- answers what was asked of you; false to disable d and x
+  review = { "~/dev/leader/bin/leader", "review" },  -- behind "Review PR", run in the project's folder; false takes the line away
   homes = "~/.jsmhq",             -- where the engine keeps each project's own files
 })
 ```
@@ -324,6 +343,7 @@ nvim/lua/leader/board.lua   draws the board and the agents as text (no editor st
 nvim/lua/leader/tmux.lua    which agents run, how to show one, and what its screen says
 nvim/lua/leader/view.lua    the tab, its two panes, an agent's terminal, the keys and the refresh
 scripts/board.lua           `leader board`
+scripts/review.sh           `leader review`: asks for a pull request and hands it to review-pr
 engine/src/plan.ts          the rules of boards and tasks (no files, no network)
 engine/src/tools.ts         the team tools and who may use each
 engine/src/input.ts         checks what a tool receives
