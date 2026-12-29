@@ -1,3 +1,4 @@
+import { addAsk } from "./asks.ts";
 import { post } from "./inbox.ts";
 import { checkInput, schemaOf, type Input, type Shape } from "./input.ts";
 import {
@@ -162,6 +163,41 @@ const TOOLS: Tool[] = [
       if (reader.id === context.me.id) throw new Error("That is you.");
       post(context.home, reader.id, { from: context.me.id, text });
       return `Sent to ${reader.name}.`;
+    },
+  },
+  {
+    name: "ask_user",
+    description:
+      "Ask the user to do something no agent can: make an account or a key, change a setting somewhere, put a value in a file of theirs. It goes to their list on the board, and you are told when they did it. Never write a secret value: name the variable.",
+    for: "everyone",
+    takes: {
+      title: { type: "text", required: true, description: "What to do, in a few words" },
+      details: { type: "text", required: true, description: "The exact steps: where, what, which name. No secret values" },
+      waiting: { type: "flag", description: "True if you can't go on without it" },
+    },
+    run: (context, input) => {
+      const { title, details, waiting } = input as { title: string; details: string; waiting?: boolean };
+      const taskId = taskOf(readPlan(context.root), context.me.id)?.id ?? null;
+      const ask = addAsk(context.home, { fromId: context.me.id, taskId, title, details, waiting: waiting === true });
+      const next = ask.waiting ? "Wait to be told, or work on something else meanwhile." : "Keep working: you are told when it is done.";
+      return `Added to the user's list (${ask.id}). ${next}`;
+    },
+  },
+  {
+    name: "request_access",
+    description:
+      "Ask for a site your sandbox blocks. The user decided that no site is added while agents work, so the answer is always no: call it only to have that confirmed.",
+    for: "everyone",
+    takes: {
+      domain: { type: "text", required: true, description: "The host, e.g. docs.example.com" },
+      reason: { type: "text", required: true, description: "Why you need it" },
+    },
+    run: (context, input) => {
+      const { domain } = input as { domain: string };
+      const next = context.me.isLead
+        ? "tell the user in your reply which site and why"
+        : "call set_my_status with blocked, the site and why";
+      return `No. The user decided that no site is added while agents work, so ${domain.trim()} stays blocked. Never work around a blocked site. Go on with what you can reach; if you can't finish without it, ${next}.`;
     },
   },
   {

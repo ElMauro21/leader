@@ -33,15 +33,28 @@ local function alive(name)
   return tmux("has-session", "-t", "=" .. name).code == 0
 end
 
-local function with_view(sessions, run)
+local HOMES = vim.fn.tempname()
+local HOME = HOMES .. "/demo"
+
+local function ask(id, from, title, waiting)
+  return { id = id, fromId = from, taskId = vim.NIL, title = title, details = "Steps for " .. id, waiting = waiting, status = "open", at = id }
+end
+
+local function write_home(file, value)
+  vim.fn.mkdir(HOME, "p")
+  vim.fn.writefile({ vim.json.encode(value) }, HOME .. "/" .. file)
+end
+
+local function with_view(sessions, run, opts)
   for _, name in ipairs(sessions) do start(name) end
   local leader = require("leader")
-  leader.setup({ tmux = TMUX, wake = false, interval = 60000 })
+  leader.setup(vim.tbl_extend("force", { tmux = TMUX, wake = false, settle = false, homes = HOMES, interval = 60000 }, opts or {}))
   local view = assert(leader.open(h.demo))
   local ok, err = xpcall(run, debug.traceback, view, require("leader.view"))
   pcall(require("leader.view").close, view)
   stop_server()
   vim.cmd("silent! tabonly")
+  vim.fn.delete(HOMES, "rf")
   if not ok then error(err, 0) end
 end
 
@@ -160,6 +173,76 @@ return {
       h.truthy(vim.api.nvim_win_get_config(float).relative ~= "", "the detail floats")
       h.has(text(float), "Goal: keep the history.")
       vim.api.nvim_win_close(float, true)
+    end)
+  end },
+
+  { "the board lists what is asked of me and follows the file", function()
+    write_home("action-items.json", { ask("ai1", "nana", "Put the test key", true) })
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      h.has(h.line_with(lines(view), "Put the test key"), "Nana")
+      write_home("action-items.json", { ask("ai1", "nana", "Put the test key", true), ask("ai2", "camilin", "Pick the palette", false) })
+      ui.refresh(view)
+      h.line_with(lines(view), "Pick the palette")
+    end)
+  end },
+
+  { "enter on what was asked of me shows the steps", function()
+    write_home("action-items.json", { ask("ai1", "nana", "Put the test key", true) })
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      goto_line(view, "Put the test key")
+      ui.select(view)
+      local float = vim.api.nvim_get_current_win()
+      h.truthy(vim.api.nvim_win_get_config(float).relative ~= "", "the detail floats")
+      h.has(text(float), "Steps for ai1")
+      vim.api.nvim_win_close(float, true)
+    end)
+  end },
+
+  { "d says I did it and x that I won't, and the board reads the answer", function()
+    local said = vim.fn.tempname()
+    local script = 'echo "$@" >> "$0"; printf "[]" > "$5/action-items.json"'
+    write_home("action-items.json", { ask("ai1", "nana", "Put the test key", true) })
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      h.truthy(local_map(view.board_buf, "n", "d"), "the board maps d")
+      h.truthy(local_map(view.board_buf, "n", "x"), "the board maps x")
+      goto_line(view, "Put the test key")
+      h.eq(true, ui.settle(view, "done"))
+      vim.wait(3000, function() return #lines(view) > 0 and not table.concat(lines(view), "\n"):find("For you", 1, true) end, 50)
+      h.eq({ ("done %s ai1 --home %s"):format(h.demo, HOME) }, vim.fn.readfile(said))
+      for _, line in ipairs(lines(view)) do h.lacks(line, "For you") end
+
+      write_home("action-items.json", { ask("ai2", "camilin", "Pick the palette", false) })
+      ui.refresh(view)
+      goto_line(view, "Pick the palette")
+      h.eq(true, ui.settle(view, "dismissed"))
+      vim.wait(3000, function() return #vim.fn.readfile(said) == 2 end, 50)
+      h.eq(("dismiss %s ai2 --home %s"):format(h.demo, HOME), vim.fn.readfile(said)[2])
+
+      goto_line(view, "DMO-T02")
+      h.eq(false, ui.settle(view, "done"))
+    end, { settle = { "sh", "-c", script, said } })
+    vim.fn.delete(said)
+  end },
+
+  { "an answer that could not be given is said in a notice", function()
+    local notify, notices = vim.notify, {}
+    vim.notify = function(message) notices[#notices + 1] = message end
+    write_home("action-items.json", { ask("ai1", "nana", "Put the test key", true) })
+    local ok, err = pcall(with_view, { "hq-demo-mauro" }, function(view, ui)
+      goto_line(view, "Put the test key")
+      ui.settle(view, "done")
+      vim.wait(3000, function() return #notices > 0 end, 50)
+      h.has(notices[1] or "", "leader: no open ask ai1")
+      h.line_with(lines(view), "Put the test key")
+    end, { settle = { "sh", "-c", 'echo "leader: no open ask ai1" >&2; exit 1' } })
+    vim.notify = notify
+    if not ok then error(err, 0) end
+  end },
+
+  { "the board says who needs me in its terminal", function()
+    write_home("leader-turns.json", { nana = { turn = "asking", at = "x", note = "Claude needs your permission" } })
+    with_view({ "hq-demo-mauro", "hq-demo-nana" }, function(view)
+      h.has(h.line_with(lines(view), "Nana"), "needs you")
     end)
   end },
 

@@ -46,7 +46,7 @@ export async function deliver(delivery: Delivery): Promise<void> {
     pending.map(async (agentId) => {
       const session = sessionOf(team, agentId, sessions);
       const turn = turnOf(home, agentId);
-      if (!session || turn === "open" || turn === "ended") return;
+      if (!session || turn === "open" || turn === "asking" || turn === "ended") return;
       if ((sessions.get(session) ?? 0) < (delivery.quietSeconds ?? QUIET_SECONDS)) return;
       const key = `${home}:${agentId}`;
       busy.add(key);

@@ -4,14 +4,14 @@ import { describe, take } from "./inbox.ts";
 import type { Team } from "./team.ts";
 
 /**
- * Where an agent is, as its hooks tell it: in the middle of a turn, waiting at its prompt,
- * gone, or never heard from.
+ * Where an agent is, as its hooks tell it: in the middle of a turn, stopped in the middle of
+ * one until the user answers it in its terminal, waiting at its prompt, gone, or never heard from.
  */
-export type Turn = "unknown" | "open" | "closed" | "ended";
+export type Turn = "unknown" | "open" | "asking" | "closed" | "ended";
 
 export type HookAnswer = { status: number; body?: object };
 
-type Turns = Record<string, { turn: Turn; at: string }>;
+type Turns = Record<string, { turn: Turn; at: string; note?: string }>;
 
 const AFTER: Record<string, Turn | null> = {
   SessionStart: "closed",
@@ -32,11 +32,17 @@ export function turnOf(home: string, agentId: string): Turn {
   return readOwn<Turns>(turnsFile(home), {})[agentId]?.turn ?? "unknown";
 }
 
-function setTurn(home: string, agentId: string, turn: Turn): void {
+function setTurn(home: string, agentId: string, turn: Turn, note?: string): void {
   const turns = readOwn<Turns>(turnsFile(home), {});
-  if (turns[agentId]?.turn === turn) return;
-  turns[agentId] = { turn, at: new Date().toISOString() };
+  if (turns[agentId]?.turn === turn && turns[agentId]?.note === note) return;
+  turns[agentId] = { turn, at: new Date().toISOString(), ...(note ? { note } : {}) };
   writeOwn(turnsFile(home), turns);
+}
+
+/** What an agent that is asking wants to know, as its terminal put it. */
+export function askingNote(home: string, agentId: string): string | null {
+  const found = readOwn<Turns>(turnsFile(home), {})[agentId];
+  return found?.turn === "asking" ? (found.note ?? null) : null;
 }
 
 function waitsAtPrompt(body: Record<string, unknown>): boolean {
@@ -45,12 +51,18 @@ function waitsAtPrompt(body: Record<string, unknown>): boolean {
 
 /**
  * Records what a hook says about an agent's turn.
- * A tool in use only tells of a turn nobody announced: one that was running when the engine
- * started. After a turn ends, tools left in the background still report, and mean nothing.
+ * A tool in use tells of a turn nobody announced, one that was running when the engine
+ * started, or that the user answered an agent that was asking. After a turn ends, tools
+ * left in the background still report, and mean nothing.
  */
 export function noteHook(home: string, agentId: string, event: string, body: Record<string, unknown> = {}): void {
-  if (event === "Notification" && waitsAtPrompt(body)) return setTurn(home, agentId, "closed");
-  if (event.endsWith("ToolUse") && turnOf(home, agentId) === "unknown") return setTurn(home, agentId, "open");
+  if (event === "Notification") {
+    if (waitsAtPrompt(body)) return setTurn(home, agentId, "closed");
+    const note = String(body.message ?? "It needs you in its terminal.").replace(/\s+/g, " ").slice(0, 120);
+    return setTurn(home, agentId, "asking", note);
+  }
+  const now = turnOf(home, agentId);
+  if (event.endsWith("ToolUse") && (now === "unknown" || now === "asking")) return setTurn(home, agentId, "open");
   const turn = AFTER[event];
   if (turn) setTurn(home, agentId, turn);
 }

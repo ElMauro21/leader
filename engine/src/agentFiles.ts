@@ -70,7 +70,6 @@ export function roleText(agent: Agent, team: Team): string {
         "Keep tasks small: one task is one branch and one pull request. Give each the files it may edit and how to know it is done.",
         "Assign only to agents that are running and free: check with list_workers.",
         "The user merges pull requests. Never merge one yourself. Say in which order they should land.",
-        "When you need the user to do something, ask in your reply: the user reads your terminal.",
       ]
     : [
         "Work only on the task you were given. One task is one branch and one pull request.",
@@ -78,16 +77,19 @@ export function roleText(agent: Agent, team: Team): string {
         "Edit only the files the task lists. Need another one? Ask the lead with send_message.",
         "Title the pull request `[TASK-ID] Short title`, open it with `gh pr create`, then call set_my_status with in-review and its number.",
         "set_my_status tells the lead. Don't also send the same news with send_message.",
-        "Blocked, or need a decision or something only the user can do? Call set_my_status with blocked and the reason.",
+        "Blocked, or need a decision? Call set_my_status with blocked and the reason.",
       ];
+  rules.push(
+    "When only the user can do something (make an account or a key, change a setting somewhere, put a value in a file of theirs), call ask_user with a short title and the exact steps, then keep working on what you can. Never write a secret value: name the variable.",
+  );
   if (agent.mode === "sandbox") {
     rules.push(
       "Your sandbox reaches only the sites it was given, and nobody can add one while you work. Never work around a blocked site. If you can't go on without it, call set_my_status with blocked, the site and why.",
     );
   }
   const tools = agent.isLead
-    ? "list_workers, get_status, list_tasks, send_message, create_board, create_task, update_task, assign_task"
-    : "get_my_task, set_my_status, list_workers, get_status, list_tasks, send_message";
+    ? "list_workers, get_status, list_tasks, send_message, ask_user, request_access, create_board, create_task, update_task, assign_task"
+    : "get_my_task, set_my_status, list_workers, get_status, list_tasks, send_message, ask_user, request_access";
   return [
     `# ${agent.name} — ${agent.role}`,
     "",

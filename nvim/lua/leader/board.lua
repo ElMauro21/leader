@@ -12,10 +12,13 @@ local AGENT = {
   working = { icon = "●", hl = "LeaderWorking" },
   idle = { icon = "○", hl = "LeaderIdle" },
   off = { icon = "–", hl = "LeaderOff" },
+  asking = { icon = "◆", hl = "LeaderBlocked", label = "needs you" },
 }
 
 local TASK_PRIORITY = { "in-progress", "blocked", "in-review" }
-local LEGEND = "● working · ○ idle · – off"
+local LEGEND = "● working · ○ idle · ◆ needs you · – off"
+local ASK_KEYS = "<CR> read · d done · x not doing"
+local WAITS = "  waits"
 local KEYS = "<CR> open · i lead · [ ] board · p PR · r refresh · q close"
 local ROLE_WIDTH = 26
 local LABEL_WIDTH = 9
@@ -154,13 +157,17 @@ function M.duration(seconds)
   return math.floor(seconds / 86400) .. "d"
 end
 
----Whether an agent works, waits or is off, from its session.
----@param session { age: integer }?
----@param working_seconds integer?
----@return "working"|"idle"|"off"
-function M.state(session, working_seconds)
+---Whether an agent works, waits, needs the user in its terminal, or is off.
+---@param session table? its tmux session, with the seconds since it last wrote
+---@param working_seconds number?
+---@param asking boolean? its hooks say it stopped to ask the user something
+---@return "working"|"idle"|"asking"|"off"
+function M.state(session, working_seconds, asking)
   if not session then
     return "off"
+  end
+  if asking then
+    return "asking"
   end
   return session.age <= (working_seconds or 10) and "working" or "idle"
 end
@@ -206,16 +213,43 @@ local function add_tasks(out, tasks, columns)
   end
 end
 
+local function name_of(project, agent_id)
+  for _, agent in ipairs(project.team) do
+    if agent.id == agent_id then
+      return agent.name
+    end
+  end
+  return agent_id or "?"
+end
+
+local function add_asks(out, project, asks, columns)
+  local names = widest(vim.tbl_map(function(ask) return name_of(project, ask.from) end, asks))
+  out.add({ { "For you", "LeaderTitle" }, { fit("  " .. ASK_KEYS, columns - 7), "LeaderMuted" } })
+  for _, ask in ipairs(asks) do
+    local tail = ask.waiting and WAITS or ""
+    out.add({
+      { " " },
+      { ask.waiting and "!" or "·", ask.waiting and "LeaderBlocked" or "LeaderTodo" },
+      { " " },
+      { pad(name_of(project, ask.from), names), M.agent_hl(ask.from or "") },
+      { "  " },
+      { fit(ask.title, columns - (1 + 1 + 1 + names + 2) - width(tail)) },
+      { tail, "LeaderBlocked" },
+    }, { kind = "ask", id = ask.id })
+  end
+end
+
 local function add_agents(out, project, opts, columns)
   local sessions = opts.sessions or {}
+  local asking = opts.asking or {}
   local names = widest(vim.tbl_map(function(agent) return agent.name end, project.team))
   local roles = math.min(ROLE_WIDTH, widest(vim.tbl_map(function(agent) return agent.role end, project.team)))
   out.add({ { "Agents", "LeaderTitle" } })
   for _, agent in ipairs(project.team) do
     local session = sessions[agent.id]
-    local state = M.state(session, opts.working_seconds)
+    local state = M.state(session, opts.working_seconds, asking[agent.id] ~= nil)
     local look = AGENT[state]
-    local label = state == "idle" and ("idle " .. M.duration(session.age)) or state
+    local label = state == "idle" and ("idle " .. M.duration(session.age)) or look.label or state
     local task = M.task_of(project, agent.id)
     local task_id = task and ("  " .. task.id) or ""
     local room = math.max(0, math.min(roles, columns - (1 + 1 + 1 + names + 2 + 2) - LABEL_WIDTH - width(task_id)))
@@ -268,6 +302,10 @@ function M.render(project, opts)
     out.add()
     out.add({ { fit(" The plan is being written; showing the last one read.", columns), "LeaderBlocked" } })
   end
+  if #(opts.asks or {}) > 0 then
+    out.add()
+    add_asks(out, project, opts.asks, columns)
+  end
   out.add()
   add_agents(out, project, opts, columns)
   out.add()
@@ -301,6 +339,29 @@ function M.detail(project, task_id)
       section(lines, "Done when", task.doneWhen)
       section(lines, "Description", task.description)
       section(lines, "Note", task.note)
+      return lines
+    end
+  end
+  return nil
+end
+
+---One thing an agent asked of the user, with its steps, as text.
+---@param project table
+---@param needs table what `project.needs` returned
+---@param ask_id string
+---@return string[]? lines
+function M.ask_detail(project, needs, ask_id)
+  for _, ask in ipairs(needs.asks or {}) do
+    if ask.id == ask_id then
+      local facts = { "from " .. name_of(project, ask.from) }
+      if ask.task then
+        facts[#facts + 1] = ask.task
+      end
+      if ask.waiting then
+        facts[#facts + 1] = "waits for it"
+      end
+      local lines = { ask.title, table.concat(facts, " · ") }
+      section(lines, "Steps", ask.details)
       return lines
     end
   end

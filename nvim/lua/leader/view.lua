@@ -61,6 +61,10 @@ local function lead_of(view)
   return view.project.team[1]
 end
 
+local function home_of(view)
+  return view.config.homes .. "/" .. view.project.id
+end
+
 local function first_worker(view)
   local lead = lead_of(view)
   local fallback
@@ -190,6 +194,8 @@ local function draw(view)
     board_id = view.board_id,
     sessions = view.sessions,
     working_seconds = view.config.working_seconds,
+    asks = view.needs.asks,
+    asking = view.needs.asking,
   })
   if not vim.deep_equal(out.lines, view.lines) then
     vim.bo[view.board_buf].modifiable = true
@@ -250,6 +256,7 @@ function M.refresh(view)
     end
   end
   view.sessions = tmux.agents(view.config, view.project.id, view.project.team, tmux.running(view.config))
+  view.needs = project.needs(home_of(view))
   if not agent_of(view, view.selected) then
     local worker = first_worker(view)
     view.selected = worker and worker.id or nil
@@ -259,8 +266,7 @@ function M.refresh(view)
   show_live(view)
 end
 
-local function open_detail(view, task_id)
-  local lines = board.detail(view.project, task_id)
+local function open_detail(lines, title)
   if not lines then
     return
   end
@@ -282,7 +288,7 @@ local function open_detail(view, task_id)
     col = math.max(0, math.floor((vim.o.columns - width) / 2)),
     border = "rounded",
     style = "minimal",
-    title = " " .. task_id .. " ",
+    title = " " .. title .. " ",
   })
   api.nvim_set_option_value("wrap", true, { win = win })
   for _, key in ipairs({ "q", "<Esc>" }) do
@@ -306,7 +312,11 @@ function M.select(view)
     return
   end
   if item.kind == "task" then
-    open_detail(view, item.id)
+    open_detail(board.detail(view.project, item.id), item.id)
+    return
+  end
+  if item.kind == "ask" then
+    open_detail(board.ask_detail(view.project, view.needs, item.id), "For you")
     return
   end
   if item.kind ~= "agent" then
@@ -382,6 +392,38 @@ function M.interrupt(view, pane)
   end
   local session = agent and view.sessions[agent.id]
   return session ~= nil and tmux.send(view.config, session.name, "Escape")
+end
+
+---Answers what an agent asked of the user, on the line under the cursor: the user did it,
+---or will not. The agent that asked is told by the engine.
+---@param view table
+---@param status "done"|"dismissed"
+---@return boolean sent
+function M.settle(view, status)
+  local item = item_under_cursor(view)
+  local settle = view.config.settle
+  if not settle or not item or item.kind ~= "ask" then
+    return false
+  end
+  local argv = vim.list_extend(vim.deepcopy(settle), {
+    status == "done" and "done" or "dismiss",
+    view.root,
+    item.id,
+    "--home",
+    home_of(view),
+  })
+  local ok = pcall(vim.system, argv, { text = true }, vim.schedule_wrap(function(result)
+    if result.code ~= 0 then
+      vim.notify(vim.trim(result.stderr or "") ~= "" and vim.trim(result.stderr) or "leader: the answer was not saved", vim.log.levels.WARN)
+    end
+    if views[view] then
+      M.refresh(view)
+    end
+  end))
+  if not ok then
+    vim.notify("leader: could not run " .. argv[1], vim.log.levels.ERROR)
+  end
+  return ok
 end
 
 ---Puts the cursor on the board.
@@ -492,6 +534,7 @@ function M.open(root, config, standalone)
     bufs = {},
     shown = {},
     sessions = {},
+    needs = { asks = {}, asking = {} },
     items = {},
     board_buf = board_buf,
     standalone = standalone == true,
@@ -509,6 +552,8 @@ function M.open(root, config, standalone)
     p = function() M.open_pr(view) end,
     r = function() M.refresh(view) end,
     w = function() M.wake(view) end,
+    d = function() M.settle(view, "done") end,
+    x = function() M.settle(view, "dismissed") end,
   }
   for key, action in pairs(keys) do
     vim.keymap.set("n", key, action, { buffer = board_buf, nowait = true, silent = true })

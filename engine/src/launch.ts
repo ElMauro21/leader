@@ -99,13 +99,25 @@ function giveSites(sbx: Sbx, session: string, agent: Agent): string | null {
   return problems.length > 0 ? `some sites were not given: ${problems.join("; ")}` : null;
 }
 
+/**
+ * Whether something that is not leader's engine serves the project: JSM HQ.
+ * While it does, leader starts nothing and writes nothing for that project.
+ */
+export async function servedByAnother(
+  team: Team,
+  tmux: Pick<Tmux, "sessions">,
+  answers: (port: number) => Promise<boolean> = portAnswers,
+): Promise<boolean> {
+  return !tmux.sessions().has(engineSession(team)) && (await answers(team.project.port));
+}
+
 async function startEngine(launch: Launch, team: Team): Promise<Outcome> {
   const who = "engine";
   const session = engineSession(team);
   const answers = launch.portAnswers ?? portAnswers;
   const { port } = team.project;
   if (launch.tmux.sessions().has(session)) return { who, result: "running" };
-  if (await answers(port)) {
+  if (await servedByAnother(team, launch.tmux, answers)) {
     return { who, result: "left", detail: `port ${port} already answers: JSM HQ runs this project` };
   }
   if (!launch.tmux.start(session, launch.root, [...launch.engine, launch.root])) {

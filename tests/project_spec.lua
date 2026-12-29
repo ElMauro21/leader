@@ -70,4 +70,33 @@ return {
     h.truthy(before ~= project.stamp(root), "the stamp must differ")
     vim.fn.delete(root, "rf")
   end },
+  { "needs lists what is open for me, who waits first, and who asks in its terminal", function()
+    local home = vim.fn.tempname()
+    vim.fn.mkdir(home, "p")
+    vim.fn.writefile({ vim.json.encode({
+      { id = "ai3", fromId = "camilin", taskId = vim.NIL, title = "Pick the palette", details = "One of two.", waiting = false, status = "open", at = "2026-01-03T10:00:00.000Z" },
+      { id = "ai2", fromId = "nana", taskId = "DMO-T02", title = "Put the test key", details = "In .env.", waiting = true, status = "open", at = "2026-01-02T10:00:00.000Z" },
+      { id = "ai1", fromId = "nana", taskId = vim.NIL, title = "Old one", details = "Done.", waiting = true, status = "done", at = "2026-01-01T10:00:00.000Z" },
+    }) }, home .. "/action-items.json")
+    vim.fn.writefile({ vim.json.encode({
+      nana = { turn = "asking", at = "2026-01-03T10:00:00.000Z", note = "Claude needs your permission to use Bash" },
+      camilin = { turn = "open", at = "2026-01-03T10:00:00.000Z" },
+    }) }, home .. "/leader-turns.json")
+    local needs = project.needs(home)
+    h.eq({ "ai2", "ai3" }, vim.tbl_map(function(ask) return ask.id end, needs.asks))
+    h.eq({ id = "ai2", from = "nana", task = "DMO-T02", title = "Put the test key", details = "In .env.", waiting = true }, needs.asks[1])
+    h.eq(nil, needs.asks[2].task)
+    h.eq({ nana = "Claude needs your permission to use Bash" }, needs.asking)
+    vim.fn.delete(home, "rf")
+  end },
+
+  { "needs is empty without files, or with files that can't be read", function()
+    local home = vim.fn.tempname()
+    h.eq({ asks = {}, asking = {} }, project.needs(home))
+    vim.fn.mkdir(home, "p")
+    vim.fn.writefile({ "{ not json" }, home .. "/action-items.json")
+    vim.fn.writefile({ '["a list"]' }, home .. "/leader-turns.json")
+    h.eq({ asks = {}, asking = {} }, project.needs(home))
+    vim.fn.delete(home, "rf")
+  end },
 }

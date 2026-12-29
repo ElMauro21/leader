@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readTeam } from "../src/team.ts";
 import { callTool, toolsFor, type Context } from "../src/tools.ts";
-import { take } from "../src/inbox.ts";
+import { listAsks } from "../src/asks.ts";
+import { take, waiting } from "../src/inbox.ts";
 import { copyDemo, emptyHome, planOf, writePlanText } from "./helpers.ts";
 
 function as(agentId: string, root = copyDemo(), sessions: string[] = [], home = emptyHome()): Context {
@@ -26,12 +27,14 @@ test("the lead plans and the others report", () => {
     "get_status",
     "list_tasks",
     "send_message",
+    "ask_user",
+    "request_access",
     "create_board",
     "create_task",
     "update_task",
     "assign_task",
   ]);
-  assert.deepEqual(worker, ["list_workers", "get_status", "list_tasks", "send_message", "get_my_task", "set_my_status"]);
+  assert.deepEqual(worker, ["list_workers", "get_status", "list_tasks", "send_message", "ask_user", "request_access", "get_my_task", "set_my_status"]);
 });
 
 test("a tool that is not yours explains who has it", () => {
@@ -184,6 +187,32 @@ test("an agent writes to another by id, by name or to the lead", () => {
     assert.match(refused.text, message);
   }
   assert.deepEqual(take(nana.home, "camilin"), []);
+});
+
+test("an agent leaves the user something only the user can do", () => {
+  const camilin = as("camilin");
+  const said = callTool(camilin, "ask_user", { title: "Pick the palette", details: "Choose one of the two in the PR.", waiting: true });
+  assert.match(said.text, /^Added to the user's list \(ai[a-z0-9]+\)\. Wait to be told/);
+  const [ask] = listAsks(camilin.home);
+  assert.deepEqual(
+    { fromId: ask.fromId, taskId: ask.taskId, title: ask.title, waiting: ask.waiting, status: ask.status },
+    { fromId: "camilin", taskId: "DMO-T03", title: "Pick the palette", waiting: true, status: "open" },
+  );
+  const lead = as("mauro");
+  assert.match(callTool(lead, "ask_user", { title: "Merge order", details: "Merge 12 before 13." }).text, /Keep working/);
+  assert.equal(listAsks(lead.home)[0].taskId, null);
+  assert.match(callTool(lead, "ask_user", { title: "x", details: " " }).text, /steps in details/);
+});
+
+test("a site is never added: who asks is told no, and nothing is kept", () => {
+  const nana = as("nana");
+  const said = callTool(nana, "request_access", { domain: " docs.example.com ", reason: "to read the docs" });
+  assert.equal(said.isError, undefined);
+  assert.match(said.text, /^No\. .* docs\.example\.com stays blocked\. Never work around/);
+  assert.match(said.text, /call set_my_status with blocked, the site and why\.$/);
+  assert.match(callTool(as("mauro"), "request_access", { domain: "x.example", reason: "y" }).text, /tell the user in your reply/);
+  assert.deepEqual(listAsks(nana.home), []);
+  assert.deepEqual(waiting(nana.home), []);
 });
 
 test("what a tool receives is checked before anything changes", () => {

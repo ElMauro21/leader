@@ -5,8 +5,9 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { down, up, type Launch } from "../src/launch.ts";
+import { down, servedByAnother, up, type Launch } from "../src/launch.ts";
 import type { Sbx } from "../src/sbx.ts";
+import { readTeam } from "../src/team.ts";
 import { realTmux } from "../src/tmux.ts";
 import { copyDemo, emptyHome, fakeTmux } from "./helpers.ts";
 
@@ -88,6 +89,15 @@ test("what already runs is left alone", async () => {
   assert.deepEqual(tmux.started.map((start) => start.session), ["hq-demo-camilin"]);
 });
 
+test("JSM HQ serves a project when its port answers and leader's engine is not up", async () => {
+  const team = readTeam(project());
+  const yes = async () => true;
+  const no = async () => false;
+  assert.equal(await servedByAnother(team, fakeTmux({}), yes), true);
+  assert.equal(await servedByAnother(team, fakeTmux({}), no), false);
+  assert.equal(await servedByAnother(team, fakeTmux({ "leader-demo-engine": 5 }), yes), false);
+});
+
 test("while JSM HQ serves the project, nothing is started and nothing is written", async () => {
   const { home, tmux, launch } = setup();
   launch.portAnswers = async () => true;
@@ -118,10 +128,11 @@ test("each agent's folder gets its role, its hooks and the way to the tools", as
 
   const role = readFileSync(join(home, "nana/.jsmhq-role.md"), "utf8");
   assert.match(role, /^# Nana — Server and Rules Developer\n\nYou own the server\.\n\n## Team\n- Mauro — Lead \(lead\)\n- Nana — Server and Rules Developer ← you\n/);
-  assert.match(role, /Your tools: get_my_task, set_my_status, list_workers, get_status, list_tasks, send_message\./);
+  assert.match(role, /Your tools: get_my_task, set_my_status, list_workers, get_status, list_tasks, send_message, ask_user, request_access\./);
+  assert.match(role, /call ask_user with a short title and the exact steps/);
   assert.match(role, /nobody can add one while you work/);
   const leadRole = readFileSync(join(home, "mauro/.jsmhq-role.md"), "utf8");
-  assert.match(leadRole, /Your tools: list_workers, get_status, list_tasks, send_message, create_board/);
+  assert.match(leadRole, /Your tools: list_workers, get_status, list_tasks, send_message, ask_user, request_access, create_board/);
   assert.doesNotMatch(leadRole, /sandbox/);
 
   const settings = JSON.parse(readFileSync(join(home, "nana/.claude/settings.local.json"), "utf8"));

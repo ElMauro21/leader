@@ -57,6 +57,14 @@ test("nothing is typed into an agent that is in the middle of a turn", async () 
   assert.deepEqual(waiting(home), ["nana"]);
 });
 
+test("nothing is typed into an agent that waits for the user's answer", async () => {
+  const { home, tmux, typed } = setup({ "hq-demo-nana": 30 });
+  noteHook(home, "nana", "Notification", { message: "Claude needs your permission to use Bash" });
+  await run(home, tmux);
+  assert.deepEqual(typed, []);
+  assert.deepEqual(waiting(home), ["nana"]);
+});
+
 test("nothing is typed while the terminal is still moving", async () => {
   const { home, tmux, typed } = setup({ "hq-demo-nana": 1 });
   await run(home, tmux);

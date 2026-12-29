@@ -14,6 +14,8 @@ leader: your team of agents, in the terminal.
   leader up [project]              wake the team: the engine and every agent that is not running
   leader down [project]            send the team home: end the agents, stop their sandboxes, end the engine
   leader engine [project]          serve the team tools here, in the foreground (up does it for you)
+  leader done <project> <ask>      you did what an agent asked of you (d on the board does it)
+  leader dismiss <project> <ask>   you will not do it (x on the board does it)
   leader help
 
 [project] is a folder inside the project; it defaults to the current one.
@@ -31,7 +33,7 @@ case "$command" in
   board)
     COLUMNS="${COLUMNS:-$(tput cols 2>/dev/null || echo 80)}" exec nvim --clean --headless -l "$here/scripts/board.lua" "${1:-}" "${2:-}"
     ;;
-  up | down)
+  up | down | done | dismiss)
     exec node "$here/engine/src/cli.ts" "$command" "$@"
     ;;
   engine)
