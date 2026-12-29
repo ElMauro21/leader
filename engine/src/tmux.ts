@@ -11,8 +11,10 @@ export type Tmux = {
   start(session: string, folder: string, program: string[]): boolean;
   /** Ends a session and what runs in it. */
   kill(session: string): boolean;
-  /** The last lines a session shows. */
+  /** The last lines a session wrote, a few of them above its screen included. */
   screen(session: string): string;
+  /** Whether the program of a session ended and only its last screen was kept. */
+  ended(session: string): boolean;
 };
 
 function quote(word: string): string {
@@ -62,8 +64,11 @@ export function realTmux(command: string[] = ["tmux"]): Tmux {
       return run("kill-session", "-t", `=${session}`) !== null;
     },
     screen(session) {
-      const text = run("capture-pane", "-p", "-t", target(session)) ?? "";
+      const text = run("capture-pane", "-p", "-S", "-50", "-t", target(session)) ?? "";
       return text.split("\n").filter((line) => line.trim()).slice(-6).join("\n");
+    },
+    ended(session) {
+      return run("display-message", "-p", "-t", target(session), "#{pane_dead}")?.trim() === "1";
     },
   };
 }

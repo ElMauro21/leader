@@ -68,10 +68,29 @@ function prepareWorkspace(root: string, folder: string, agent: Agent): void {
   }
 }
 
-/** The program an agent's session runs: Claude Code here, or inside its sandbox. */
-export function agentProgram(launch: Launch, agent: Agent, session: string, folder: string, isNew: boolean): string[] {
+/**
+ * How Claude Code is told to go on with a conversation: the one its last screen names, as
+ * in `claude --resume <id>`, or the latest of its folder.
+ */
+export function resumeArgs(lastScreen: string): string[] {
+  const id = /--resume\s+([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b/.exec(lastScreen)?.[1];
+  return id ? ["--resume", id] : ["--continue"];
+}
+
+/**
+ * The program an agent's session runs: Claude Code here, or inside its sandbox.
+ * `resume` makes it go on with a conversation instead of starting a new one.
+ */
+export function agentProgram(
+  launch: Launch,
+  agent: Agent,
+  session: string,
+  folder: string,
+  isNew: boolean,
+  resume: string[] = [],
+): string[] {
   const model = agent.model && !/^default$/i.test(agent.model) ? ["--model", agent.model] : [];
-  const args = ["--mcp-config", MCP_CONFIG, ...model];
+  const args = ["--mcp-config", MCP_CONFIG, ...model, ...resume];
   if (agent.mode === "local") return [launch.claude ?? "claude", ...args];
   const { cpus, memoryGb } = agent.sandbox;
   const size = isNew
@@ -137,8 +156,11 @@ async function startAgent(launch: Launch, team: Team, agent: Agent, token: strin
   const who = agent.name;
   const { tmux, sbx } = launch;
   try {
-    if (sessionOf(team, agent.id, tmux.sessions())) return { who, result: "running" };
+    const left = sessionOf(team, agent.id, tmux.sessions());
+    if (left && !tmux.ended(left)) return { who, result: "running" };
     if (agent.cli !== "claude") throw new Error(`leader starts Claude Code only, and ${agent.name} uses ${agent.cli}.`);
+    const resume = left ? resumeArgs(tmux.screen(left)) : [];
+    if (left) tmux.kill(left);
     const session = newSessionName(team, agent.id);
     const folder = workspaceOf(launch.home, agent);
     prepareWorkspace(launch.root, folder, agent);
@@ -150,18 +172,19 @@ async function startAgent(launch: Launch, team: Team, agent: Agent, token: strin
       if (existed === null) throw new Error("sbx did not answer. Is Docker running, and are you signed in (`sbx login`)?");
       letSandboxesCall(sbx, team.project.port);
     }
-    const program = agentProgram(launch, agent, session, folder, existed === false);
+    const program = agentProgram(launch, agent, session, folder, existed === false, resume);
     if (!tmux.start(session, folder, program)) throw new Error("tmux could not start its session.");
     await sleep(launch.settleMs ?? 1500);
     if (!tmux.sessions().has(session)) {
       throw new Error(`it stopped at once. Run it yourself to see why: cd ${folder} && ${program.join(" ")}`);
     }
-    if (!inSandbox) return { who, result: "started" };
+    const back = left ? { detail: "its session had ended: it goes on with the same conversation" } : {};
+    if (!inSandbox) return { who, result: "started", ...back };
 
     const until = Date.now() + (launch.sandboxWaitMs ?? 90_000);
     while (existed === false && !sbx.exists(session) && Date.now() < until) await sleep(2000);
     const problem = giveSites(sbx, session, agent);
-    return { who, result: "started", ...(problem ? { detail: problem } : {}) };
+    return { who, result: "started", ...back, ...(problem ? { detail: problem } : {}) };
   } catch (error) {
     return { who, result: "failed", detail: error instanceof Error ? error.message : String(error) };
   }
@@ -170,6 +193,8 @@ async function startAgent(launch: Launch, team: Team, agent: Agent, token: strin
 /**
  * Wakes the team of a project: the engine first, then every agent that has no session.
  * What already runs is left as it is, so this is safe to call every time the view opens.
+ * An agent whose program ended, with its last screen still kept by tmux, is started again
+ * and goes on with the conversation it had.
  * When something else serves the project's port, the team is left to it and nothing starts.
  */
 export async function up(launch: Launch): Promise<Outcome[]> {

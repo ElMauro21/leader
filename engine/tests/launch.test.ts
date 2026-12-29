@@ -5,7 +5,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { down, servedByAnother, up, type Launch } from "../src/launch.ts";
+import { down, resumeArgs, servedByAnother, up, type Launch } from "../src/launch.ts";
 import type { Sbx } from "../src/sbx.ts";
 import { readTeam } from "../src/team.ts";
 import { realTmux } from "../src/tmux.ts";
@@ -39,11 +39,11 @@ function fakeSbx(existing: string[] = [], reachable = true) {
   return { sbx, calls, given };
 }
 
-function setup(changes: Changes = {}, running: Record<string, number> = {}) {
+function setup(changes: Changes = {}, running: Record<string, number> = {}, lastScreens: Record<string, string> = {}) {
   const root = project(changes);
   const home = emptyHome();
   for (const agent of ["mauro", "nana", "camilin"]) mkdirSync(join(home, agent, ".git/info"), { recursive: true });
-  const tmux = fakeTmux(running);
+  const tmux = fakeTmux(running, lastScreens);
   const { sbx, calls, given } = fakeSbx(["hq-demo-nana"]);
   let asked = 0;
   const launch: Launch = {
@@ -87,6 +87,35 @@ test("what already runs is left alone", async () => {
   const { tmux, launch } = setup({}, { "leader-demo-engine": 5, "hq-demo-mauro": 5, "leader-demo-nana": 5 });
   assert.deepEqual(results(await up(launch)), ["engine running", "Mauro running", "Nana running", "Camilin started"]);
   assert.deepEqual(tmux.started.map((start) => start.session), ["hq-demo-camilin"]);
+});
+
+const LAST_SCREEN = [
+  "Resume this session with:",
+  "claude --mcp-config .claude/hq-mcp.json --resume 0e8798e7-9d4d-4c71-9d3f-b1cbf0b2cafc",
+  "Pane is dead (status 0, Tue Dec 29 11:36:13 2026)",
+].join("\n");
+
+test("an agent whose program ended is started again and goes on with its conversation", async () => {
+  const running = { "leader-demo-engine": 1, "hq-demo-mauro": 300, "hq-demo-nana": 2, "hq-demo-camilin": 900 };
+  const { home, tmux, launch } = setup({}, running, { "hq-demo-mauro": LAST_SCREEN, "hq-demo-camilin": "Pane is dead (status 1)" });
+  const outcomes = await up(launch);
+  assert.deepEqual(results(outcomes), ["engine running", "Mauro started", "Nana running", "Camilin started"]);
+  assert.deepEqual(tmux.killed.sort(), ["hq-demo-camilin", "hq-demo-mauro"]);
+  assert.deepEqual(tmux.started[0], {
+    session: "hq-demo-mauro",
+    folder: join(home, "mauro"),
+    program: ["claude", "--mcp-config", ".claude/hq-mcp.json", "--resume", "0e8798e7-9d4d-4c71-9d3f-b1cbf0b2cafc"],
+  });
+  assert.deepEqual(tmux.started[1].program.slice(-4), ["--", "--mcp-config", ".claude/hq-mcp.json", "--continue"]);
+  assert.match(outcomes[1].detail ?? "", /goes on with the same conversation/);
+  assert.equal(outcomes[2].detail, undefined);
+});
+
+test("a conversation is resumed by the id its last screen names, or else the latest one", () => {
+  assert.deepEqual(resumeArgs(LAST_SCREEN), ["--resume", "0e8798e7-9d4d-4c71-9d3f-b1cbf0b2cafc"]);
+  assert.deepEqual(resumeArgs("Pane is dead (status 0)"), ["--continue"]);
+  assert.deepEqual(resumeArgs("claude --resume not-an-id; rm -rf x"), ["--continue"]);
+  assert.deepEqual(resumeArgs(""), ["--continue"]);
 });
 
 test("JSM HQ serves a project when its port answers and leader's engine is not up", async () => {
