@@ -17,12 +17,22 @@ M.config = {
   close = "q",
   move = { h = "sh", j = "sj", k = "sk", l = "sl" },
   quiet = { "<S-h>", "<S-l>" },
+  scroll = { up = "<C-u>", down = "<C-d>", top = "gg", bottom = "G", lines = true },
+  wheel = true,
+  agent_size = 0.9,
+  models = { "opus", "fable", "sonnet", "haiku" },
+  efforts = { "low", "medium", "high", "xhigh", "max" },
+  enter_ms = 400,
+  answer_ms = 1500,
 }
 
 ---Changes the defaults: the tmux command, the session prefixes, the refresh interval,
 ---the keys, `wake`: the command that starts the team, or false to start nobody, `settle`:
 ---the command that answers what an agent asked of you, and `homes`: the folder that holds
----what the engine keeps for each project.
+---what the engine keeps for each project. `models` and `efforts` are what `m` and `e` offer
+---on the board; false takes the key away. `scroll` holds the keys that move through an
+---agent's conversation, and `wheel` lets the mouse wheel do it while the cursor is in a
+---terminal of the view.
 ---@param opts table?
 function M.setup(opts)
   opts = opts or {}

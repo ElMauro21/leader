@@ -117,6 +117,47 @@ return {
     h.eq(nil, board.ask_detail(demo(), needs, "ai9"))
   end },
 
+  { "an agent that keeps shells running says how many, idle or not", function()
+    local out = board.render(demo(), { width = 80, sessions = SESSIONS, shells = { nana = 1, camilin = 2, mauro = 3 } })
+    h.has(h.line_with(out.lines, "Nana"), "working · 1 shell ")
+    h.has(h.line_with(out.lines, "Camilin"), "idle 6m · 2 shells")
+    h.lacks(h.line_with(out.lines, "Mauro"), "shell")
+  end },
+
+  { "an agent without shells says nothing about them", function()
+    local out = board.render(demo(), { width = 80, sessions = SESSIONS, shells = { nana = 0 } })
+    h.lacks(h.line_with(out.lines, "Nana"), "shell")
+    h.lacks(h.line_with(out.lines, "Camilin"), "shell")
+  end },
+
+  { "shells keep the tasks in one column and the lines inside the window", function()
+    local out = board.render(demo(), { width = 44, sessions = SESSIONS, shells = { camilin = 2 } })
+    local nana, camilin = h.line_with(out.lines, "Nana"), h.line_with(out.lines, "Camilin")
+    h.eq(vim.fn.strdisplaywidth(nana:sub(1, nana:find("DMO-T02", 1, true) - 1)), vim.fn.strdisplaywidth(camilin:sub(1, camilin:find("DMO-T03", 1, true) - 1)))
+    for _, line in ipairs(out.lines) do
+      h.truthy(vim.fn.strdisplaywidth(line) <= 44, ("too wide (%d): %s"):format(vim.fn.strdisplaywidth(line), line))
+    end
+  end },
+
+  { "an agent whose session ended says so, and how to bring it back", function()
+    local sessions = { mauro = { age = 900, ended = true }, nana = { age = 2 } }
+    local out = board.render(demo(), { width = 80, sessions = sessions, shells = { mauro = 2 }, asking = { mauro = "x" } })
+    local mauro = h.line_with(out.lines, "Mauro")
+    h.has(mauro, "✗")
+    h.has(mauro, "ended")
+    h.lacks(mauro, "idle")
+    h.lacks(mauro, "shell")
+    h.has(h.line_with(out.lines, "● working"), "✗ ended, w wakes")
+    h.eq("ended", board.state({ age = 1, ended = true }, 10, true))
+  end },
+
+  { "the agents' title says what can be done on an agent", function()
+    local out = board.render(demo(), { width = 70, sessions = SESSIONS })
+    local title, number = h.line_with(out.lines, "Agents")
+    h.has(title, "<CR> terminal · m model · e effort")
+    h.eq(nil, out.items[number])
+  end },
+
   { "the agents' symbols are explained in one line", function()
     local out = board.render(demo(), { width = 70, sessions = SESSIONS })
     local legend, number = h.line_with(out.lines, "● working")
