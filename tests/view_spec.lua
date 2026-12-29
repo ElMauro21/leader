@@ -17,8 +17,16 @@ local function stop_server()
   vim.fn.delete(SOCKET)
 end
 
-local function start(name)
-  tmux("new-session", "-d", "-s", name, "-x", "100", "-y", "30", "sh", "-c", "while :; do echo tick-" .. name .. "; sleep 1; done")
+local function start(name, script)
+  script = script or ("while :; do echo tick-" .. name .. "; sleep 1; done")
+  tmux("new-session", "-d", "-s", name, "-x", "100", "-y", "30", "sh", "-c", script)
+end
+
+local function local_map(buf, mode, key)
+  return vim.api.nvim_buf_call(buf, function()
+    local found = vim.fn.maparg(key, mode, false, true)
+    return found.buffer == 1 and found or nil
+  end)
 end
 
 local function alive(name)
@@ -183,6 +191,110 @@ return {
     ui.close(view)
     vim.cmd("silent! tabonly")
     vim.fn.delete(copy, "rf")
+  end },
+
+  { "escape leaves typing in the lead's terminal and never reaches the lead", function()
+    with_view({ "hq-demo-mauro" }, function(view)
+      local leave = local_map(view.bufs.lead, "t", "<Esc>")
+      h.truthy(leave, "the lead's terminal maps <Esc> while typing")
+      h.truthy(leave.callback, "it runs in Neovim instead of being sent on")
+      h.eq(nil, local_map(view.board_buf, "t", "<Esc>"))
+    end)
+  end },
+
+  { "the window keys move between the three panes", function()
+    with_view({ "hq-demo-mauro", "hq-demo-nana" }, function(view)
+      vim.cmd.stopinsert()
+      vim.api.nvim_set_current_win(view.wins.board)
+      vim.cmd.normal("sh")
+      h.eq(view.wins.lead, vim.api.nvim_get_current_win())
+      vim.cmd.normal("sl")
+      h.eq(view.wins.board, vim.api.nvim_get_current_win())
+      vim.cmd.normal("sj")
+      h.eq(view.wins.live, vim.api.nvim_get_current_win())
+      vim.cmd.normal("sk")
+      h.eq(view.wins.board, vim.api.nvim_get_current_win())
+    end)
+  end },
+
+  { "landing on the lead does not start typing by itself", function()
+    with_view({ "hq-demo-mauro" }, function(view)
+      h.eq({}, vim.api.nvim_get_autocmds({ event = "WinEnter", buffer = view.bufs.lead }))
+    end)
+  end },
+
+  { "q closes the view from any pane", function()
+    for _, pane in ipairs({ "lead", "live", "board" }) do
+      with_view({ "hq-demo-mauro", "hq-demo-nana" }, function(view)
+        local buf = vim.api.nvim_win_get_buf(view.wins[pane])
+        local close = local_map(buf, "n", "q")
+        h.truthy(close, pane .. " maps q")
+        vim.api.nvim_set_current_win(view.wins[pane])
+        close.callback()
+        h.eq(nil, view.timer, pane .. " closed the view")
+      end)
+    end
+  end },
+
+  { "q also closes from a pane that shows a message", function()
+    with_view({}, function(view)
+      h.truthy(local_map(view.bufs.lead, "n", "q"), "the lead that is off maps q")
+      h.truthy(local_map(view.bufs.live, "n", "q"), "the agent that is off maps q")
+      h.truthy(local_map(view.bufs.live, "n", "sk"), "and the window keys")
+    end)
+  end },
+
+  { "the keys that cycle buffers do nothing in the view", function()
+    with_view({ "hq-demo-mauro", "hq-demo-nana" }, function(view)
+      for _, buf in ipairs({ view.bufs.lead, view.bufs.live, view.board_buf }) do
+        for _, key in ipairs({ "<S-h>", "<S-l>" }) do
+          local quiet = local_map(buf, "n", key)
+          h.truthy(quiet, key .. " is mapped in the pane")
+          h.eq("<Nop>", quiet.rhs)
+        end
+      end
+    end)
+  end },
+
+  { "the lead can still be interrupted with a real escape", function()
+    start("hq-demo-mauro", "exec cat -v")
+    with_view({}, function(view, ui)
+      h.truthy(local_map(view.bufs.lead, "n", "<leader><Esc>"), "the lead maps the interrupt key")
+      h.eq(nil, local_map(view.board_buf, "n", "<leader><Esc>"))
+      h.eq(true, ui.interrupt(view))
+      local function screen()
+        return tmux("capture-pane", "-p", "-t", "=hq-demo-mauro:").stdout
+      end
+      vim.wait(3000, function() return screen():find("^[", 1, true) ~= nil end, 50)
+      h.has(screen(), "^[")
+    end)
+  end },
+
+  { "interrupting a lead that is off does nothing", function()
+    with_view({ "hq-demo-nana" }, function(view, ui)
+      h.eq(false, ui.interrupt(view))
+    end)
+  end },
+
+  { "the keys can be changed or turned off", function()
+    start("hq-demo-mauro")
+    local leader = require("leader")
+    local defaults = vim.deepcopy(leader.config)
+    leader.setup({ tmux = TMUX, interval = 60000, leave = false, interrupt = false, move = false, quiet = {}, close = "Q" })
+    local view = assert(leader.open(h.demo))
+    local ok, err = pcall(function()
+      h.eq(nil, local_map(view.bufs.lead, "t", "<Esc>"))
+      h.eq(nil, local_map(view.bufs.lead, "n", "<leader><Esc>"))
+      h.eq(nil, local_map(view.bufs.lead, "n", "sh"))
+      h.eq(nil, local_map(view.bufs.lead, "n", "<S-h>"))
+      h.eq(nil, local_map(view.bufs.lead, "n", "q"))
+      h.truthy(local_map(view.bufs.lead, "n", "Q"), "the close key follows the option")
+    end)
+    require("leader.view").close(view)
+    leader.config = defaults
+    stop_server()
+    vim.cmd("silent! tabonly")
+    if not ok then error(err, 0) end
   end },
 
   { "closing the view leaves the agents running", function()

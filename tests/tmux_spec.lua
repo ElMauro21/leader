@@ -38,6 +38,10 @@ return {
     )
   end },
 
+  { "a key is sent to exactly one session", function()
+    h.eq({ "tmux", "send-keys", "-t", "=hq-demo-mauro:", "Escape" }, tmux.send_command(CONFIG, "hq-demo-mauro", "Escape"))
+  end },
+
   { "a private tmux server is used when configured", function()
     local config = { tmux = { "tmux", "-L", "x" }, prefixes = { "hq" } }
     h.eq({ "env", "-u", "TMUX", "tmux", "-L", "x", "attach-session", "-t", "=s" }, tmux.attach(config, "s", false))

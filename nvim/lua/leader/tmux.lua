@@ -87,4 +87,23 @@ function M.attach(config, name, watch)
   return vim.list_extend(argv, { "-t", "=" .. name })
 end
 
+---The command that sends one key to a session, as if it were typed there.
+---@param config table
+---@param name string
+---@param key string a tmux key name, e.g. "Escape"
+---@return string[]
+function M.send_command(config, name, key)
+  return command(config, "send-keys", "-t", "=" .. name .. ":", key)
+end
+
+---Sends one key to a session.
+---@param config table
+---@param name string
+---@param key string
+---@return boolean sent
+function M.send(config, name, key)
+  local ok, job = pcall(vim.system, M.send_command(config, name, key), { text = true })
+  return ok and job:wait(2000).code == 0
+end
+
 return M

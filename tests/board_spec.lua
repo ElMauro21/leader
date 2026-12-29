@@ -65,6 +65,16 @@ return {
     h.has(mauro, "off")
   end },
 
+  { "the agents' symbols are explained in one line", function()
+    local out = board.render(demo(), { width = 70, sessions = SESSIONS })
+    local legend, number = h.line_with(out.lines, "● working")
+    h.has(legend, "○ idle")
+    h.has(legend, "– off")
+    h.eq(nil, out.items[number])
+    local _, last_agent = h.line_with(out.lines, "Camilin")
+    h.truthy(number > last_agent, "the legend comes after the agents")
+  end },
+
   { "every task and agent line knows what it shows", function()
     local out = board.render(demo(), { width = 70, sessions = SESSIONS })
     local _, task = h.line_with(out.lines, "DMO-T03")

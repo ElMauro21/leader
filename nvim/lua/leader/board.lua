@@ -15,6 +15,7 @@ local AGENT = {
 }
 
 local TASK_PRIORITY = { "in-progress", "blocked", "in-review" }
+local LEGEND = "● working · ○ idle · – off"
 local KEYS = "<CR> open · i lead · [ ] board · p PR · r refresh · q close"
 local ROLE_WIDTH = 26
 local LABEL_WIDTH = 9
@@ -230,6 +231,7 @@ local function add_agents(out, project, opts, columns)
       { task_id, task and (TASK[task.status] or TASK.todo).hl or nil },
     }, { kind = "agent", id = agent.id })
   end
+  out.add({ { fit(" " .. LEGEND, columns), "LeaderMuted" } })
 end
 
 ---Draws the board and the team as text.

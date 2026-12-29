@@ -77,10 +77,30 @@ local function first_worker(view)
   return fallback
 end
 
+local quit
+
+---The keys every pane shares: close the view, move between panes, and keep its buffer.
+local function bind(view, buf)
+  local config = view.config
+  local function map(key, action, desc)
+    vim.keymap.set("n", key, action, { buffer = buf, nowait = true, silent = true, desc = desc })
+  end
+  if config.close then
+    map(config.close, function() quit(view) end, "Leader: close the view")
+  end
+  for direction, key in pairs(config.move or {}) do
+    map(key, function() vim.cmd.wincmd(direction) end, "Leader: go to the pane on that side")
+  end
+  for _, key in ipairs(config.quiet or {}) do
+    map(key, "<Nop>", "Leader: a pane keeps its buffer")
+  end
+end
+
 local function put(view, pane, buf, label)
   local win = view.wins[pane]
   local old = view.bufs[pane]
   api.nvim_win_set_buf(win, buf)
+  bind(view, buf)
   plain(win)
   api.nvim_set_option_value("winbar", " " .. label:gsub("%%", "%%%%"), { win = win })
   view.bufs[pane] = buf
@@ -104,20 +124,21 @@ local function show_terminal(view, pane, argv, label)
       end,
     })
   else
-    api.nvim_create_autocmd("WinEnter", {
-      buffer = buf,
-      callback = function()
-        vim.schedule(function()
-          if api.nvim_get_current_buf() == buf then
-            vim.cmd.startinsert()
-          end
-        end)
-      end,
-    })
-    if view.config.to_board then
-      vim.keymap.set("t", view.config.to_board, function()
+    local config = view.config
+    if config.to_board then
+      vim.keymap.set("t", config.to_board, function()
         M.to_board(view)
       end, { buffer = buf, silent = true, desc = "Leader: go to the board" })
+    end
+    if config.leave then
+      vim.keymap.set("t", config.leave, function()
+        vim.cmd.stopinsert()
+      end, { buffer = buf, silent = true, desc = "Leader: stop typing, keep what was written" })
+    end
+    if config.interrupt then
+      vim.keymap.set("n", config.interrupt, function()
+        M.interrupt(view)
+      end, { buffer = buf, silent = true, desc = "Leader: send a real escape to the lead" })
     end
   end
   plain(view.wins[pane])
@@ -142,7 +163,7 @@ local function show_lead(view)
   end
   view.shown.lead = key
   if session then
-    show_terminal(view, "lead", tmux.attach(view.config, session.name, false), lead.name .. " · lead · you talk here")
+    show_terminal(view, "lead", tmux.attach(view.config, session.name, false), lead.name .. " · lead · i types")
   else
     show_message(view, "lead", {
       "",
@@ -316,6 +337,15 @@ function M.to_lead(view)
   end
 end
 
+---Sends a real escape to the lead, the way a person interrupts it.
+---@param view table
+---@return boolean sent
+function M.interrupt(view)
+  local lead = lead_of(view)
+  local session = lead and view.sessions[lead.id]
+  return session ~= nil and tmux.send(view.config, session.name, "Escape")
+end
+
 ---Puts the cursor on the board.
 ---@param view table
 function M.to_board(view)
@@ -364,7 +394,7 @@ function M.close(view)
   release(view)
 end
 
-local function quit(view)
+quit = function(view)
   local standalone = view.standalone
   M.close(view)
   if standalone then
@@ -440,11 +470,11 @@ function M.open(root, config, standalone)
     ["["] = function() M.step(view, -1) end,
     p = function() M.open_pr(view) end,
     r = function() M.refresh(view) end,
-    q = function() quit(view) end,
   }
   for key, action in pairs(keys) do
     vim.keymap.set("n", key, action, { buffer = board_buf, nowait = true, silent = true })
   end
+  bind(view, board_buf)
 
   M.refresh(view)
   if api.nvim_buf_is_valid(start_buf) and #vim.fn.win_findbuf(start_buf) == 0 then

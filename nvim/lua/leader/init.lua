@@ -7,6 +7,11 @@ M.config = {
   working_seconds = 10,
   board_width = 0.42,
   to_board = "<C-\\><C-l>",
+  leave = "<Esc>",
+  interrupt = "<leader><Esc>",
+  close = "q",
+  move = { h = "sh", j = "sj", k = "sk", l = "sl" },
+  quiet = { "<S-h>", "<S-l>" },
 }
 
 ---Changes the defaults: the tmux command, the session prefixes, the refresh interval.

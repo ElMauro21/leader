@@ -51,20 +51,30 @@ vim.opt.rtp:prepend(vim.fn.expand("~/dev/leader/nvim"))
 | `[` `]` | previous and next board |
 | `p` | opens the task's pull request in the browser |
 | `r` | reads everything again now (it also refreshes by itself every 2 s) |
-| `q` | closes the view. The agents keep running |
+
+Under the agents, one line explains their symbols: `●` working, `○` idle, `–` off.
 
 ### Moving around
 
-You type only in the lead's terminal.
+You type only in the lead's terminal. The view opens there, ready to type.
 
-| From | Key | Goes to |
+| Where | Key | Does |
 |---|---|---|
-| the lead's terminal | `<C-\><C-l>` | the board |
-| the board | `i` | the lead, typing |
-| any pane, with your own window keys | e.g. `sh` | the lead starts typing as soon as you land on it |
+| the lead, typing | `<Esc>` | stops typing. What you wrote stays in the lead's prompt |
+| the lead, typing | `<C-\><C-l>` | goes to the board |
+| the lead, not typing | `i` | types again |
+| the lead, not typing | `<leader><Esc>` | sends a real escape to the lead, to interrupt it |
+| any pane, not typing | `sh` `sj` `sk` `sl` | goes to the pane on that side |
+| any pane, not typing | `q` | closes the view. The agents keep running |
+| the board | `i` | goes to the lead, typing |
 
-`<C-\><C-n>` still leaves terminal mode to scroll or copy from the lead. The agent pane is
-view only: it drops out of terminal mode by itself.
+Landing on the lead never starts typing by itself: press `i`.
+
+The lead no longer receives `<Esc>` while you type, because that key now belongs to Neovim.
+`<leader><Esc>` is how it still gets one.
+
+`<S-h>` and `<S-l>` do nothing inside the view, so a pane never swaps its buffer for a file.
+The agent pane is view only: it drops out of terminal mode by itself.
 
 `leader sa` makes the view the whole editor, so `q` quits Neovim. `:Leader` inside a session
 opens a tab and `q` closes only that tab.
@@ -99,6 +109,11 @@ require("leader").setup({
   working_seconds = 10,
   board_width = 0.42,             -- share of the screen for the right side
   to_board = "<C-\\><C-l>",       -- from the lead's terminal to the board; false to disable
+  leave = "<Esc>",                -- stops typing in the lead's terminal; false to disable
+  interrupt = "<leader><Esc>",    -- sends a real escape to the lead; false to disable
+  close = "q",                    -- closes the view from any pane; false to disable
+  move = { h = "sh", j = "sj", k = "sk", l = "sl" },  -- pane to the left, below, above, right; false to disable
+  quiet = { "<S-h>", "<S-l>" },   -- keys that do nothing inside the view
 })
 ```
 
