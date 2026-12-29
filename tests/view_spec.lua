@@ -561,6 +561,17 @@ return {
     end)
   end },
 
+  { "a board whose text was changed from outside is drawn again instead of failing", function()
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      local before = lines(view)
+      vim.bo[view.board_buf].modifiable = true
+      vim.api.nvim_buf_set_lines(view.board_buf, 0, -1, false, {})
+      ui.refresh(view)
+      h.eq(before, lines(view))
+      h.eq(false, vim.bo[view.board_buf].modifiable)
+    end)
+  end },
+
   { "the board follows the plan file", function()
     local copy = vim.fn.tempname()
     vim.fn.mkdir(copy .. "/.jsmhq", "p")
