@@ -13,12 +13,14 @@ local AGENT = {
   idle = { icon = "○", hl = "LeaderIdle" },
   off = { icon = "–", hl = "LeaderOff" },
   asking = { icon = "◆", hl = "LeaderBlocked", label = "needs you" },
+  ended = { icon = "✗", hl = "LeaderBlocked" },
 }
 
 local TASK_PRIORITY = { "in-progress", "blocked", "in-review" }
-local LEGEND = "● working · ○ idle · ◆ needs you · – off"
-local ASK_KEYS = "<CR> read · d done · x not doing"
+local LEGEND = "● working · ○ idle · ◆ needs you · ✗ ended, w wakes · – off"
+local ASK_KEYS = "<CR> answer · d done · x not doing"
 local WAITS = "  waits"
+local AGENT_KEYS = "<CR> terminal · m model · e effort"
 local KEYS = "<CR> open · i lead · [ ] board · p PR · r refresh · q close"
 local ROLE_WIDTH = 26
 local LABEL_WIDTH = 9
@@ -157,14 +159,18 @@ function M.duration(seconds)
   return math.floor(seconds / 86400) .. "d"
 end
 
----Whether an agent works, waits, needs the user in its terminal, or is off.
+---Whether an agent works, waits, needs the user in its terminal, ended, or is off.
+---An agent ended when its program is gone and tmux still keeps its last screen.
 ---@param session table? its tmux session, with the seconds since it last wrote
 ---@param working_seconds number?
 ---@param asking boolean? its hooks say it stopped to ask the user something
----@return "working"|"idle"|"asking"|"off"
+---@return "working"|"idle"|"asking"|"ended"|"off"
 function M.state(session, working_seconds, asking)
   if not session then
     return "off"
+  end
+  if session.ended then
+    return "ended"
   end
   if asking then
     return "asking"
@@ -239,29 +245,51 @@ local function add_asks(out, project, asks, columns)
   end
 end
 
+---The shells an agent keeps running in the background, as text: " · 2 shells".
+---@param count integer?
+---@return string
+function M.shells(count)
+  if not count or count < 1 then
+    return ""
+  end
+  return (" · %d shell%s"):format(count, count == 1 and "" or "s")
+end
+
 local function add_agents(out, project, opts, columns)
   local sessions = opts.sessions or {}
   local asking = opts.asking or {}
   local names = widest(vim.tbl_map(function(agent) return agent.name end, project.team))
   local roles = math.min(ROLE_WIDTH, widest(vim.tbl_map(function(agent) return agent.role end, project.team)))
-  out.add({ { "Agents", "LeaderTitle" } })
+  local rows = {}
   for _, agent in ipairs(project.team) do
     local session = sessions[agent.id]
     local state = M.state(session, opts.working_seconds, asking[agent.id] ~= nil)
     local look = AGENT[state]
-    local label = state == "idle" and ("idle " .. M.duration(session.age)) or look.label or state
-    local task = M.task_of(project, agent.id)
+    rows[#rows + 1] = {
+      agent = agent,
+      look = look,
+      label = state == "idle" and ("idle " .. M.duration(session.age)) or look.label or state,
+      shells = session and not session.ended and M.shells((opts.shells or {})[agent.id]) or "",
+      task = M.task_of(project, agent.id),
+    }
+  end
+  local labels = widest(vim.tbl_map(function(row) return row.label .. row.shells end, rows), LABEL_WIDTH)
+  out.add({ { "Agents", "LeaderTitle" }, { fit("  " .. AGENT_KEYS, columns - 6), "LeaderMuted" } })
+  for _, row in ipairs(rows) do
+    local agent, task = row.agent, row.task
     local task_id = task and ("  " .. task.id) or ""
-    local room = math.max(0, math.min(roles, columns - (1 + 1 + 1 + names + 2 + 2) - LABEL_WIDTH - width(task_id)))
+    local room = math.max(0, math.min(roles, columns - (1 + 1 + 1 + names + 2 + 2) - labels - width(task_id)))
     out.add({
       { " " },
-      { look.icon, look.hl },
+      { row.look.icon, row.look.hl },
       { " " },
       { pad(agent.name, names), M.agent_hl(agent.id) },
       { "  " },
       { pad(fit(agent.role, room), room), "LeaderMuted" },
       { "  " },
-      { task and pad(label, LABEL_WIDTH) or label, look.hl },
+      { row.label, row.look.hl },
+      { row.shells, "LeaderProgress" },
+      { task and string.rep(" ", labels - width(row.label .. row.shells)) or "" },
       { task_id, task and (TASK[task.status] or TASK.todo).hl or nil },
     }, { kind = "agent", id = agent.id })
   end
@@ -270,7 +298,7 @@ end
 
 ---Draws the board and the team as text.
 ---@param project table
----@param opts { width: integer?, board_id: string?, sessions: table?, working_seconds: integer? }?
+---@param opts { width: integer?, board_id: string?, sessions: table?, shells: table<string, integer>?, working_seconds: integer? }?
 ---@return { lines: string[], marks: table[], items: table<integer, { kind: string, id: string }>, board_id: string? }
 function M.render(project, opts)
   opts = opts or {}

@@ -70,57 +70,150 @@ local function text(win)
   return table.concat(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, -1, false), "\n")
 end
 
+local RULE = string.rep("─", 40)
+
+---A stand-in for Claude Code: it draws the prompt between two rules, the line under it,
+---and answers `/model` and `/effort` the way Claude Code does.
+local function claude(typed, footer)
+  return table.concat({
+    ("box() { printf '%%s\\n❯ %%s\\n%%s\\n  %%s\\n' '%s' \"$1\" '%s' '%s'; }"):format(RULE, RULE, footer or "auto mode on"),
+    ("box '%s'"):format(typed or ""),
+    "while IFS= read -r line; do",
+    '  case "$line" in',
+    '    "/model sonnet") echo "  ⎿  Set model to Sonnet 5.6 and saved as your default for new sessions";;',
+    '    "/effort high") echo "  ⎿  Set effort level to high (saved as your default for new sessions): Comprehensive";;',
+    '    *) echo "  ⎿  got: $line";;',
+    "  esac",
+    "  box ''",
+    "done",
+  }, "\n")
+end
+
+local function screen_of(name)
+  return tmux("capture-pane", "-p", "-t", "=" .. name .. ":").stdout
+end
+
+local function clients()
+  local out = vim.trim(tmux("list-clients", "-F", "#{client_name}").stdout)
+  return out == "" and 0 or #vim.split(out, "\n")
+end
+
+local function notices(run)
+  local said, notify = {}, vim.notify
+  vim.notify = function(message, level) said[#said + 1] = { message, level } end
+  local ok, err = xpcall(run, debug.traceback, said)
+  vim.notify = notify
+  if not ok then error(err, 0) end
+  return said
+end
+
 local function goto_line(view, needle)
   local _, number = h.line_with(lines(view), needle)
   vim.api.nvim_win_set_cursor(view.wins.board, { number, 0 })
 end
 
 return {
-  { "the tab shows the lead, the board and one agent", function()
+  { "the tab shows the lead and the board, and no agent until one is asked for", function()
     with_view({ "hq-demo-mauro", "hq-demo-nana" }, function(view)
-      h.eq(3, #vim.api.nvim_tabpage_list_wins(view.tab))
+      h.eq(2, #vim.api.nvim_tabpage_list_wins(view.tab))
       h.truthy(is_terminal(view.wins.lead), "the lead is a terminal")
-      h.truthy(is_terminal(view.wins.live), "the agent is a terminal")
-      h.eq("nana", view.selected)
+      h.eq(view.board_buf, vim.api.nvim_win_get_buf(view.wins.board))
+      h.eq(nil, view.agent)
       h.has(lines(view)[1], "demo › Demo board")
       h.has(h.line_with(lines(view), "Nana"), "working")
       h.has(h.line_with(lines(view), "Camilin"), "off")
       h.eq(false, vim.bo[view.board_buf].modifiable)
-      vim.wait(3000, function() return text(view.wins.live):find("tick-hq-demo-nana", 1, true) ~= nil end, 50)
-      h.has(text(view.wins.live), "tick-hq-demo-nana")
+      vim.wait(3000, function() return clients() == 1 end, 50)
+      h.eq(1, clients(), "only the lead is attached")
     end)
   end },
 
-  { "watching an agent never blocks a message sent to it", function()
-    with_view({ "hq-demo-mauro", "hq-demo-nana" }, function(view)
-      h.truthy(is_terminal(view.wins.live), "nana is being watched")
-      local attached = vim.wait(3000, function()
-        return #vim.split(vim.trim(tmux("list-clients", "-F", "#{client_name}").stdout), "\n") == 2
-      end, 50)
-      h.truthy(attached, "the lead and the watcher are attached")
+  { "enter on an agent opens its terminal over the view, ready for its menus", function()
+    with_view({ "hq-demo-mauro", "hq-demo-nana" }, function(view, ui)
+      goto_line(view, "Nana")
+      ui.select(view)
+      h.truthy(view.agent, "nana's terminal is open")
+      h.eq("nana", view.agent.id)
+      h.eq(view.agent.win, vim.api.nvim_get_current_win())
+      h.truthy(is_terminal(view.agent.win), "it is a terminal")
+      h.truthy(vim.api.nvim_win_get_config(view.agent.win).relative ~= "", "it floats over the view")
+      h.eq(2, #vim.api.nvim_tabpage_list_wins(view.tab) - 1, "the lead and the board stay where they are")
+      vim.wait(3000, function() return text(view.agent.win):find("tick-hq-demo-nana", 1, true) ~= nil end, 50)
+      h.has(text(view.agent.win), "tick-hq-demo-nana")
+    end)
+  end },
+
+  { "an agent's window takes the size it is shown at, so its last lines are on screen", function()
+    with_view({ "hq-demo-mauro", "hq-demo-nana" }, function(view, ui)
+      tmux("set-option", "-g", "status", "off")
+      h.eq("100x30\n", tmux("list-windows", "-t", "=hq-demo-nana", "-F", "#{window_width}x#{window_height}").stdout)
+      ui.open_agent(view, "nana")
+      local shown = ("%dx%d\n"):format(vim.api.nvim_win_get_width(view.agent.win), vim.api.nvim_win_get_height(view.agent.win))
+      local function size()
+        return tmux("list-windows", "-t", "=hq-demo-nana", "-F", "#{window_width}x#{window_height}").stdout
+      end
+      vim.wait(3000, function() return size() == shown end, 50)
+      h.eq(shown, size())
+      h.lacks(tmux("list-clients", "-F", "#{client_flags}").stdout, "ignore-size")
+    end)
+  end },
+
+  { "the close key puts the agent's terminal away and nothing else", function()
+    with_view({ "hq-demo-mauro", "hq-demo-nana" }, function(view, ui)
+      ui.open_agent(view, "nana")
+      local buf = view.agent.buf
+      vim.wait(3000, function() return clients() == 2 end, 50)
+      local close = local_map(buf, "n", "q")
+      h.truthy(close, "the agent's terminal maps q")
+      close.callback()
+      h.eq(nil, view.agent)
+      h.eq(false, vim.api.nvim_buf_is_valid(buf))
+      h.eq(view.wins.board, vim.api.nvim_get_current_win())
+      h.truthy(view.timer, "the view is still open")
+      vim.wait(3000, function() return clients() == 1 end, 50)
+      h.eq(1, clients(), "its client left")
+      h.truthy(alive("hq-demo-nana"), "nana keeps running")
+    end)
+  end },
+
+  { "the key that goes to the board puts the agent's terminal away too", function()
+    with_view({ "hq-demo-mauro", "hq-demo-nana" }, function(view, ui)
+      ui.open_agent(view, "nana")
+      h.truthy(local_map(view.agent.buf, "t", "<C-\\><C-l>"), "it is mapped while typing")
+      ui.to_board(view)
+      h.eq(nil, view.agent)
+      h.eq(view.wins.board, vim.api.nvim_get_current_win())
+    end)
+  end },
+
+  { "opening another agent replaces the one that was open", function()
+    with_view({ "hq-demo-mauro", "hq-demo-nana", "hq-demo-camilin" }, function(view, ui)
+      ui.open_agent(view, "nana")
+      local first = view.agent.buf
+      ui.open_agent(view, "camilin")
+      h.eq("camilin", view.agent.id)
+      h.eq(false, vim.api.nvim_buf_is_valid(first))
+    end)
+  end },
+
+  { "an open agent never blocks a message sent to it", function()
+    with_view({ "hq-demo-mauro", "hq-demo-nana" }, function(view, ui)
+      ui.open_agent(view, "nana")
+      vim.wait(3000, function() return clients() == 2 end, 50)
+      h.eq(2, clients(), "the lead and the agent are attached")
       local sent = tmux("send-keys", "-t", "hq-demo-nana", "x")
       h.eq("", sent.stderr)
       h.eq(0, sent.code)
     end)
   end },
 
-  { "watching an agent does not resize its window", function()
-    with_view({ "hq-demo-mauro", "hq-demo-nana" }, function()
-      vim.wait(3000, function()
-        return #vim.split(vim.trim(tmux("list-clients", "-F", "#{client_name}").stdout), "\n") == 2
-      end, 50)
-      h.eq("100x30\n", tmux("list-windows", "-t", "=hq-demo-nana", "-F", "#{window_width}x#{window_height}").stdout)
-    end)
-  end },
-
-  { "an agent that is off shows a message instead of a terminal", function()
+  { "enter on an agent that is off says so and opens nothing", function()
     with_view({ "hq-demo-mauro" }, function(view, ui)
-      h.eq(false, is_terminal(view.wins.live))
-      h.has(text(view.wins.live), "not running")
       goto_line(view, "Camilin")
-      ui.select(view)
-      h.eq("camilin", view.selected)
-      h.has(text(view.wins.live), "Camilin")
+      local said = notices(function() ui.select(view) end)
+      h.eq({ { "leader: Camilin is not running.", vim.log.levels.INFO } }, said)
+      h.eq(nil, view.agent)
+      h.eq(2, #vim.api.nvim_tabpage_list_wins(view.tab))
     end)
   end },
 
@@ -131,14 +224,116 @@ return {
     end)
   end },
 
-  { "an agent that starts later is attached on the next refresh", function()
+  { "an agent that starts later shows on the next refresh", function()
     with_view({ "hq-demo-mauro" }, function(view, ui)
-      h.eq(false, is_terminal(view.wins.live))
+      h.has(h.line_with(lines(view), "Nana"), "off")
       start("hq-demo-nana")
       ui.refresh(view)
-      h.truthy(is_terminal(view.wins.live), "nana is attached once she runs")
       h.has(h.line_with(lines(view), "Nana"), "working")
+      h.eq(true, ui.open_agent(view, "nana"))
     end)
+  end },
+
+  { "the board says how many shells an agent keeps running", function()
+    start("hq-demo-nana", claude("", "auto mode on · 2 shells · ↓ to manage"))
+    start("hq-demo-camilin", claude("", "auto mode on · 1 shell · ↓ to manage"))
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      vim.wait(3000, function() return view.shells.nana == 2 and view.shells.camilin == 1 end, 50)
+      h.has(h.line_with(lines(view), "Nana"), "· 2 shells")
+      h.has(h.line_with(lines(view), "Camilin"), "· 1 shell")
+      h.lacks(h.line_with(lines(view), "Mauro"), "shell")
+      tmux("kill-session", "-t", "=hq-demo-nana")
+      ui.refresh(view)
+      h.eq(nil, view.shells.nana)
+      h.lacks(h.line_with(lines(view), "Nana"), "shell")
+    end)
+  end },
+
+  { "m and e tell the agent under the cursor its model and its effort", function()
+    start("hq-demo-nana", claude())
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      local asked, select = {}, vim.ui.select
+      vim.ui.select = function(choices, opts, on_choice)
+        asked[#asked + 1] = { choices, opts.prompt }
+        on_choice(opts.prompt:find("model", 1, true) and "sonnet" or "high")
+      end
+      vim.wait(2000, function() return screen_of("hq-demo-nana"):find("❯", 1, true) ~= nil end, 50)
+      goto_line(view, "Nana")
+      local said = notices(function(said)
+        local ok, err = pcall(function()
+          h.truthy(local_map(view.board_buf, "n", "m"), "the board maps m")
+          h.truthy(local_map(view.board_buf, "n", "e"), "the board maps e")
+          local_map(view.board_buf, "n", "m").callback()
+          vim.wait(4000, function() return #said == 1 end, 50)
+          local_map(view.board_buf, "n", "e").callback()
+          vim.wait(4000, function() return #said == 2 end, 50)
+        end)
+        vim.ui.select = select
+        if not ok then error(err, 0) end
+      end)
+      h.eq({ { view.config.models, "Nana · model" }, { view.config.efforts, "Nana · effort" } }, asked)
+      h.eq({
+        { "leader: Nana · model Sonnet 5.6", vim.log.levels.INFO },
+        { "leader: Nana · effort high", vim.log.levels.INFO },
+      }, said)
+      h.lacks(screen_of("hq-demo-mauro"), "/model")
+    end, { enter_ms = 50, answer_ms = 300 })
+  end },
+
+  { "nothing is typed over a menu or a question in the agent's terminal", function()
+    start("hq-demo-nana", "printf '  Select model\\n  ❯ 2.  Opus 5.6\\n  enter to save · esc to cancel\\n'; exec cat")
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      vim.wait(2000, function() return screen_of("hq-demo-nana"):find("Select model", 1, true) ~= nil end, 50)
+      local typed
+      local said = notices(function() typed = ui.set(view, "nana", "model", "sonnet") end)
+      h.eq(false, typed)
+      h.has(said[1][1], "Nana has a menu or a question open")
+      h.eq(vim.log.levels.WARN, said[1][2])
+      vim.wait(300)
+      h.lacks(screen_of("hq-demo-nana"), "/model")
+    end, { enter_ms = 50, answer_ms = 100 })
+  end },
+
+  { "nothing is typed over a line that is half written", function()
+    start("hq-demo-nana", claude("revisa el PR"))
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      vim.wait(2000, function() return screen_of("hq-demo-nana"):find("revisa el PR", 1, true) ~= nil end, 50)
+      local typed
+      local said = notices(function() typed = ui.set(view, "nana", "effort", "high") end)
+      h.eq(false, typed)
+      h.has(said[1][1], "Nana has a line half written")
+      vim.wait(300)
+      h.lacks(screen_of("hq-demo-nana"), "/effort")
+    end, { enter_ms = 50, answer_ms = 100 })
+  end },
+
+  { "an agent that does not answer is said, and one that is off is not written to", function()
+    start("hq-demo-nana", claude():gsub('"/model sonnet"', '"/never"'))
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      vim.wait(2000, function() return screen_of("hq-demo-nana"):find("❯", 1, true) ~= nil end, 50)
+      local said = notices(function(said)
+        h.eq(true, ui.set(view, "nana", "model", "sonnet"))
+        vim.wait(4000, function() return #said == 1 end, 50)
+        h.eq(false, ui.set(view, "camilin", "model", "sonnet"))
+      end)
+      h.has(said[1][1], "Nana did not answer to /model sonnet")
+      h.eq(vim.log.levels.WARN, said[1][2])
+      h.eq({ "leader: Camilin is not running.", vim.log.levels.INFO }, said[2])
+    end, { enter_ms = 50, answer_ms = 300 })
+  end },
+
+  { "m and e do nothing away from an agent, or when turned off", function()
+    start("hq-demo-nana", claude())
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      local asked, select = 0, vim.ui.select
+      vim.ui.select = function() asked = asked + 1 end
+      goto_line(view, "DMO-T03")
+      ui.choose(view, "model")
+      goto_line(view, "Nana")
+      ui.choose(view, "effort")
+      vim.ui.select = select
+      h.eq(0, asked)
+    end, { efforts = false })
   end },
 
   { "i on the board goes to the lead, and the lead can go back to the board", function()
@@ -186,15 +381,125 @@ return {
     end)
   end },
 
-  { "enter on what was asked of me shows the steps", function()
+  { "enter on what was asked of me shows the steps and a box for my answer", function()
     write_home("action-items.json", { ask("ai1", "nana", "Put the test key", true) })
     with_view({ "hq-demo-mauro" }, function(view, ui)
       goto_line(view, "Put the test key")
       ui.select(view)
-      local float = vim.api.nvim_get_current_win()
-      h.truthy(vim.api.nvim_win_get_config(float).relative ~= "", "the detail floats")
-      h.has(text(float), "Steps for ai1")
-      vim.api.nvim_win_close(float, true)
+      h.truthy(view.ask, "the ask is open")
+      h.eq("ai1", view.ask.id)
+      h.eq(view.ask.input_win, vim.api.nvim_get_current_win())
+      h.truthy(vim.api.nvim_win_get_config(view.ask.detail_win).relative ~= "", "the steps float")
+      h.has(text(view.ask.detail_win), "Steps for ai1")
+      h.eq(true, vim.bo[view.ask.input_buf].modifiable)
+      h.has(vim.api.nvim_win_get_config(view.ask.input_win).title[1][1], "Your answer · <CR> sends · q closes")
+      local steps, box = vim.api.nvim_win_get_config(view.ask.detail_win), vim.api.nvim_win_get_config(view.ask.input_win)
+      h.truthy(box.row >= steps.row + steps.height + 2, "the box is under the steps")
+    end, { settle = { "true" } })
+  end },
+
+  { "enter in the box sends my answer to who asked, and closes the ask", function()
+    local said = vim.fn.tempname()
+    local script = 'for a in "$@"; do echo "$a"; done >> "$0"; printf "[]" > "$5/action-items.json"'
+    write_home("action-items.json", { ask("ai1", "nana", "Put the test key", true) })
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      ui.open_ask(view, "ai1")
+      local buf, detail = view.ask.input_buf, view.ask.detail_win
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "  Sí: guarda cada análisis,", "- pero solo el último se muestra.  " })
+      for _, mode in ipairs({ "i", "n" }) do
+        h.truthy(local_map(buf, mode, "<CR>"), "enter is mapped in mode " .. mode)
+      end
+      local_map(buf, "i", "<CR>").callback()
+      h.eq(nil, view.ask)
+      h.eq(false, vim.api.nvim_win_is_valid(detail))
+      vim.wait(3000, function() return vim.fn.filereadable(said) == 1 and #vim.fn.readfile(said) == 6 end, 50)
+      h.eq({
+        "done",
+        h.demo,
+        "ai1",
+        "--home",
+        HOME,
+        "--note=Sí: guarda cada análisis, - pero solo el último se muestra.",
+      }, vim.fn.readfile(said))
+      vim.wait(3000, function() return not table.concat(lines(view), "\n"):find("For you", 1, true) end, 50)
+      for _, line in ipairs(lines(view)) do h.lacks(line, "For you") end
+    end, { settle = { "sh", "-c", script, said } })
+    vim.fn.delete(said)
+  end },
+
+  { "the close key sends what was written, and only closes an empty box", function()
+    local said = vim.fn.tempname()
+    write_home("action-items.json", { ask("ai1", "nana", "Put the test key", true) })
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      ui.open_ask(view, "ai1")
+      local_map(view.ask.input_buf, "n", "q").callback()
+      h.eq(nil, view.ask)
+      vim.wait(300)
+      h.eq(0, vim.fn.filereadable(said))
+      h.truthy(view.timer, "the view is still open")
+
+      ui.open_ask(view, "ai1")
+      local empty = notices(function() local_map(view.ask.input_buf, "i", "<CR>").callback() end)
+      h.has(empty[1][1], "Write your answer first")
+      h.truthy(view.ask, "an empty answer keeps the box open")
+
+      vim.api.nvim_buf_set_lines(view.ask.input_buf, 0, -1, false, { "No lo guardes" })
+      local_map(view.ask.input_buf, "n", "q").callback()
+      h.eq(nil, view.ask)
+      vim.wait(3000, function() return vim.fn.filereadable(said) == 1 end, 50)
+      h.has(table.concat(vim.fn.readfile(said), " "), "done " .. h.demo .. " ai1")
+      h.has(table.concat(vim.fn.readfile(said), " "), "--note=No lo guardes")
+    end, { settle = { "sh", "-c", 'echo "$@" >> "$0"', said } })
+    vim.fn.delete(said)
+  end },
+
+  { "what was written can be thrown away, and nothing is sent", function()
+    local said = vim.fn.tempname()
+    write_home("action-items.json", { ask("ai1", "nana", "Put the test key", true) })
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      ui.open_ask(view, "ai1")
+      vim.api.nvim_buf_set_lines(view.ask.input_buf, 0, -1, false, { "mejor no" })
+      local_map(view.ask.input_buf, "i", "<C-c>").callback()
+      h.eq(nil, view.ask)
+      vim.wait(300)
+      h.eq(0, vim.fn.filereadable(said))
+      h.line_with(lines(view), "Put the test key")
+      h.eq(false, ui.open_ask(view, "nope"))
+    end, { settle = { "sh", "-c", 'echo "$@" >> "$0"', said } })
+  end },
+
+  { "a lead whose session ended is said, and comes back when it runs again", function()
+    start("hq-demo-mauro", "echo bye; sleep 0.4")
+    tmux("set-option", "-t", "hq-demo-mauro", "remain-on-exit", "on")
+    with_view({ "hq-demo-nana" }, function(view, ui)
+      vim.wait(2000, function()
+        ui.refresh(view)
+        return view.sessions.mauro ~= nil and view.sessions.mauro.ended == true
+      end, 100)
+      h.eq(true, view.sessions.mauro.ended)
+      h.eq(false, is_terminal(view.wins.lead))
+      h.has(text(view.wins.lead), "Mauro's session ended.")
+      h.has(h.line_with(lines(view), "Mauro"), "ended")
+      local said = notices(function() h.eq(false, ui.open_agent(view, "mauro")) end)
+      h.has(said[1][1], "Mauro's session ended")
+
+      tmux("kill-session", "-t", "=hq-demo-mauro")
+      start("hq-demo-mauro")
+      ui.refresh(view)
+      h.truthy(is_terminal(view.wins.lead), "the lead is attached again")
+      h.has(h.line_with(lines(view), "Mauro"), "working")
+    end)
+  end },
+
+  { "a lead that was started again under the same name is attached again", function()
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      local first = view.bufs.lead
+      tmux("kill-session", "-t", "=hq-demo-mauro")
+      vim.wait(3000, function() return vim.fn.jobwait({ vim.b[first].terminal_job_id }, 0)[1] ~= -1 end, 50)
+      start("hq-demo-mauro")
+      ui.refresh(view)
+      h.truthy(view.bufs.lead ~= first, "a new terminal took its place")
+      h.truthy(is_terminal(view.wins.lead), "and it is attached")
     end)
   end },
 
@@ -285,17 +590,13 @@ return {
     end)
   end },
 
-  { "the window keys move between the three panes", function()
+  { "the window keys move between the lead and the board", function()
     with_view({ "hq-demo-mauro", "hq-demo-nana" }, function(view)
       vim.cmd.stopinsert()
       vim.api.nvim_set_current_win(view.wins.board)
       vim.cmd.normal("sh")
       h.eq(view.wins.lead, vim.api.nvim_get_current_win())
       vim.cmd.normal("sl")
-      h.eq(view.wins.board, vim.api.nvim_get_current_win())
-      vim.cmd.normal("sj")
-      h.eq(view.wins.live, vim.api.nvim_get_current_win())
-      vim.cmd.normal("sk")
       h.eq(view.wins.board, vim.api.nvim_get_current_win())
     end)
   end },
@@ -307,7 +608,7 @@ return {
   end },
 
   { "q closes the view from any pane", function()
-    for _, pane in ipairs({ "lead", "live", "board" }) do
+    for _, pane in ipairs({ "lead", "board" }) do
       with_view({ "hq-demo-mauro", "hq-demo-nana" }, function(view)
         local buf = vim.api.nvim_win_get_buf(view.wins[pane])
         local close = local_map(buf, "n", "q")
@@ -322,14 +623,14 @@ return {
   { "q also closes from a pane that shows a message", function()
     with_view({}, function(view)
       h.truthy(local_map(view.bufs.lead, "n", "q"), "the lead that is off maps q")
-      h.truthy(local_map(view.bufs.live, "n", "q"), "the agent that is off maps q")
-      h.truthy(local_map(view.bufs.live, "n", "sk"), "and the window keys")
+      h.truthy(local_map(view.bufs.lead, "n", "sl"), "and the window keys")
     end)
   end },
 
   { "the keys that cycle buffers do nothing in the view", function()
-    with_view({ "hq-demo-mauro", "hq-demo-nana" }, function(view)
-      for _, buf in ipairs({ view.bufs.lead, view.bufs.live, view.board_buf }) do
+    with_view({ "hq-demo-mauro", "hq-demo-nana" }, function(view, ui)
+      ui.open_agent(view, "nana")
+      for _, buf in ipairs({ view.bufs.lead, view.agent.buf, view.board_buf }) do
         for _, key in ipairs({ "<S-h>", "<S-l>" }) do
           local quiet = local_map(buf, "n", key)
           h.truthy(quiet, key .. " is mapped in the pane")
@@ -356,31 +657,28 @@ return {
   { "an agent's terminal can be typed into, like the lead's", function()
     start("hq-demo-nana", "exec cat -v")
     with_view({ "hq-demo-mauro" }, function(view, ui)
-      local buf = view.bufs.live
+      ui.open_agent(view, "nana")
+      local buf = view.agent.buf
       h.eq({}, vim.api.nvim_get_autocmds({ event = "TermEnter", buffer = buf }))
       h.truthy(local_map(buf, "t", "<Esc>"), "escape leaves typing there too")
       h.truthy(local_map(buf, "n", "<leader><Esc>"), "and it can be interrupted")
-      h.has(vim.api.nvim_get_option_value("winbar", { win = view.wins.live }), "Nana · live · i types")
+      h.has(vim.api.nvim_win_get_config(view.agent.win).title[1][1], "Nana · i types · q closes")
 
-      vim.api.nvim_set_current_win(view.wins.live)
       local job = vim.b[buf].terminal_job_id
       vim.api.nvim_chan_send(job, "/model opus")
-      local function screen()
-        return tmux("capture-pane", "-p", "-t", "=hq-demo-nana:").stdout
-      end
-      vim.wait(3000, function() return screen():find("/model opus", 1, true) ~= nil end, 50)
-      h.has(screen(), "/model opus")
+      vim.wait(3000, function() return screen_of("hq-demo-nana"):find("/model opus", 1, true) ~= nil end, 50)
+      h.has(screen_of("hq-demo-nana"), "/model opus")
 
-      h.eq(true, ui.interrupt(view, "live"))
-      vim.wait(3000, function() return screen():find("^[", 1, true) ~= nil end, 50)
-      h.has(screen(), "/model opus^[")
-      h.lacks(tmux("capture-pane", "-p", "-t", "=hq-demo-mauro:").stdout, "^[")
+      local_map(buf, "n", "<leader><Esc>").callback()
+      vim.wait(3000, function() return screen_of("hq-demo-nana"):find("^[", 1, true) ~= nil end, 50)
+      h.has(screen_of("hq-demo-nana"), "/model opus^[")
+      h.lacks(screen_of("hq-demo-mauro"), "^[")
     end)
   end },
 
   { "interrupting an agent that is off does nothing", function()
     with_view({ "hq-demo-mauro" }, function(view, ui)
-      h.eq(false, ui.interrupt(view, "live"))
+      h.eq(false, ui.interrupt(view, "nana"))
     end)
   end },
 
@@ -420,7 +718,7 @@ return {
     local ui = require("leader.view")
     local tab = view.tab
     ui.close(view)
-    h.eq(false, vim.api.nvim_tabpage_is_valid(tab) and #vim.api.nvim_tabpage_list_wins(tab) == 3)
+    h.eq(false, vim.api.nvim_tabpage_is_valid(tab) and #vim.api.nvim_tabpage_list_wins(tab) == 2)
     h.eq(nil, view.timer)
     vim.wait(300)
     h.truthy(alive("hq-demo-mauro"), "the lead keeps running")

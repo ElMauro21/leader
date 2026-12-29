@@ -1,7 +1,7 @@
 # leader
 
 Your team of agents in the terminal: you talk to the lead, the lead hands out the work, and
-you watch the board and the agents from Neovim.
+you watch the board from Neovim.
 
 It reads the same files JSM HQ writes, so any team built for HQ works unchanged: gritbook
 and grit.
@@ -10,7 +10,7 @@ and grit.
 
 | Phase | What | State |
 |---|---|---|
-| 1 | Neovim view: the lead's terminal, the board, the agents live. Reads only. | done |
+| 1 | Neovim view: the lead's terminal and the board, with the agents on it | done |
 | 2 | Own engine: gives the agents the team tools, delivers messages, follows the pull requests, starts the agents | done |
 | 3 | What you are asked to do, and who is waiting for you, on the board | done |
 
@@ -21,7 +21,7 @@ stay as they are.
 ## Use
 
 ```bash
-bin/leader sa ~/dev/gritbook      # the view: lead on the left, board and one agent on the right
+bin/leader sa ~/dev/gritbook      # the view: lead on the left, board on the right
 bin/leader board ~/dev/gritbook   # print the board and the agents in the terminal
 bin/leader lg ~/dev/gritbook      # lazygit in the project
 bin/leader up ~/dev/gritbook      # wake the team without the view
@@ -49,35 +49,65 @@ vim.opt.rtp:prepend(vim.fn.expand("~/dev/leader/nvim"))
 
 | Key | Does |
 |---|---|
-| `<CR>` on an agent | shows that agent below; on the lead, jumps to its terminal |
+| `<CR>` on an agent | opens its terminal over the view; on the lead, jumps to its terminal |
+| `m` on an agent | picks its model: it is told `/model <name>` |
+| `e` on an agent | picks its effort: it is told `/effort <level>` |
 | `<CR>` on a task | opens what the lead wrote for it (`q` closes) |
 | `i` | goes to the lead's terminal, ready to type |
 | `[` `]` | previous and next board |
 | `p` | opens the task's pull request in the browser |
 | `r` | reads everything again now (it also refreshes by itself every 2 s) |
 | `w` | wakes the team again, e.g. after `leader down` |
-| `<CR>` under "For you" | opens the steps of what an agent asked of you (`q` closes) |
+| `<CR>` under "For you" | opens what an agent asked of you, with a box for your answer |
 | `d` under "For you" | you did it: the agent is told and goes on |
 | `x` under "For you" | you will not do it: the agent is told to find another way |
 
 Under the agents, one line explains their symbols: `●` working, `○` idle, `◆` needs you,
-`–` off.
+`✗` ended, `–` off.
+
+### What an agent's line says
+
+```
+ ○ Nana  Server and Rules Developer  idle 15m · 2 shells  GEM-T09
+```
+
+`· 2 shells` is what Claude Code shows under its own prompt: the commands it left running
+in the background, e.g. `verify.sh` or a dev server. An agent that is idle with shells is
+waiting for one of them, not done.
+
+### Model and effort
+
+`m` and `e` on an agent's line ask which one, then type the command in that agent's terminal
+and say what the agent answered, e.g. `Nana · effort high`. It works while the agent is in
+the middle of a turn.
+
+- Nothing is typed when the agent has a menu or a question open, or a line half written at
+  its prompt: you are told, and `<CR>` opens its terminal.
+- Claude Code saves the choice as the default for new sessions. An agent in a sandbox keeps
+  it for itself. An agent that runs on this computer shares its settings with every other
+  Claude Code here, yours included.
 
 ### What waits for you
 
 Two things can wait for you, and the board shows both:
 
-- **For you** lists what the agents asked you to do with `ask_user`: something no agent can
-  do, like making a key or putting a value in a file of yours. `!` and `waits` mark an agent
-  that can't go on without it. The list is only there while something is open.
+- **For you** lists what the agents asked of you with `ask_user`: something no agent can
+  do or decide, like making a key or choosing between two ways. `!` and `waits` mark an
+  agent that can't go on without it. The list is only there while something is open.
+  - `<CR>` opens it with a box under it. Write your answer and press `<CR>`: the agent that
+    asked reads it and goes on, and the ask is closed. `q` does the same, and only closes
+    when the box is empty. `<C-c>` throws away what you wrote.
+  - `d` and `x` on the board answer without words: you did it, or you will not.
 - **needs you** marks an agent that stopped in the middle of its turn to ask you something
-  in its own terminal, e.g. a permission. `<CR>` on it shows it below; `sj` and `i` let you
-  answer there.
+  in its own terminal, e.g. a permission. `<CR>` on it opens its terminal, ready to answer.
 
 ### Moving around
 
-The view opens in the lead's terminal, ready to type. The agent shown below can be typed
-into the same way, e.g. to change its model with `/model`.
+The view opens in the lead's terminal, ready to type.
+
+`<CR>` on an agent opens its own terminal over the view, ready to type, at the size you see
+it. Its window follows that size, so the end of its chat, its prompt and its menus are
+always on screen. `q` or `<C-\><C-l>` puts it away; the agent keeps running.
 
 | Where | Key | Does |
 |---|---|---|
@@ -85,8 +115,9 @@ into the same way, e.g. to change its model with `/model`.
 | the lead or an agent, typing | `<C-\><C-l>` | goes to the board |
 | the lead or an agent, not typing | `i` | types again |
 | the lead or an agent, not typing | `<leader><Esc>` | sends it a real escape: to interrupt it, or to close one of its own menus |
-| any pane, not typing | `sh` `sj` `sk` `sl` | goes to the pane on that side |
-| any pane, not typing | `q` | closes the view. The agents keep running |
+| an agent's terminal, not typing | `q` | puts it away, back to the board |
+| the lead or the board, not typing | `sh` `sl` | goes to the pane on that side |
+| the lead or the board, not typing | `q` | closes the view. The agents keep running |
 | the board | `i` | goes to the lead, typing |
 
 Landing on a terminal never starts typing by itself: press `i`.
@@ -109,6 +140,7 @@ same in WSL2.
 | Team: names, roles, colors, who leads | `<project>/.jsmhq/config.json` |
 | Boards and tasks | `<project>/.jsmhq/plan.json` |
 | Whether an agent runs, and how long since it last wrote | tmux sessions `hq-<project>-<agent>` (later `leader-<project>-<agent>`) |
+| The shells an agent keeps running | the line under the prompt on that session's screen |
 | What the agents asked of you | `~/.jsmhq/<project>/action-items.json` |
 | Who asks in its own terminal | `~/.jsmhq/<project>/leader-turns.json` |
 
@@ -116,10 +148,12 @@ An agent counts as working when its terminal wrote something in the last 10 seco
 
 ## Two things about tmux that the tests pin down
 
-- An agent is watched with `attach -f ignore-size`, never `read-only`. While the last client
-  to attach is read-only, tmux refuses `send-keys` from outside with "client is read-only",
-  and that is how HQ delivers a message to an agent.
-- `ignore-size` keeps the watcher from resizing the agent's own window.
+- A session is never attached `read-only`. While the last client to attach is read-only,
+  tmux refuses `send-keys` from outside with "client is read-only", and that is how a
+  message reaches an agent.
+- An agent's terminal is never attached with `ignore-size`. Such a client shows the top left
+  corner of a bigger window, and Claude Code draws its prompt and its menus on the last
+  lines: a menu opened there is never seen, and the agent looks frozen.
 
 ## Options
 
@@ -136,6 +170,9 @@ require("leader").setup({
   close = "q",                    -- closes the view from any pane; false to disable
   move = { h = "sh", j = "sj", k = "sk", l = "sl" },  -- pane to the left, below, above, right; false to disable
   quiet = { "<S-h>", "<S-l>" },   -- keys that do nothing inside the view
+  agent_size = 0.9,               -- share of the screen an agent's terminal takes
+  models = { "opus", "fable", "sonnet", "haiku" },         -- what m offers; false takes the key away
+  efforts = { "low", "medium", "high", "xhigh", "max" },   -- what e offers; false takes the key away
   wake = { "~/dev/leader/bin/leader", "up" },  -- starts the team when the view opens; false to start nobody
   settle = { "~/dev/leader/bin/leader" },      -- answers what was asked of you; false to disable d and x
   homes = "~/.jsmhq",             -- where the engine keeps each project's own files
@@ -154,6 +191,10 @@ Opening the view wakes the team, like `leader up`:
    - `"mode": "sandbox"`: it runs inside a Docker sandbox of the same name (`sbx run`), which
      is made the first time with the CPUs and memory of the config, and found again after.
 3. What already runs is left alone, so opening the view twice starts nothing twice.
+4. An agent whose Claude Code ended while tmux kept its last screen (`✗ ended` on the board,
+   e.g. after `/exit` or two `Ctrl-C` by mistake) is started again and goes on with the
+   same conversation: the one its last screen names, or the latest of its folder. `w` on
+   the board does it at any time.
 
 Before an agent starts, three files are written in its folder, none of them committed: its
 role (`.jsmhq-role.md`, from `roleMd` in the config plus the team and the rules), the hooks
@@ -262,8 +303,8 @@ bin/leader                  the command
 nvim/plugin/leader.lua      :Leader
 nvim/lua/leader/project.lua finds a project and reads its team and plan
 nvim/lua/leader/board.lua   draws the board and the agents as text (no editor state)
-nvim/lua/leader/tmux.lua    which agents run, and how to show one
-nvim/lua/leader/view.lua    the tab, its three panes, the keys and the refresh
+nvim/lua/leader/tmux.lua    which agents run, how to show one, and what its screen says
+nvim/lua/leader/view.lua    the tab, its two panes, an agent's terminal, the keys and the refresh
 scripts/board.lua           `leader board`
 engine/src/plan.ts          the rules of boards and tasks (no files, no network)
 engine/src/tools.ts         the team tools and who may use each

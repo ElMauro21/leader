@@ -20,12 +20,18 @@ end
 
 local columns = tonumber(vim.env.COLUMNS) or 80
 local needs = project.needs(leader.config.homes .. "/" .. loaded.id)
+local sessions = tmux.agents(leader.config, loaded.id, loaded.team, tmux.running(leader.config))
+local shells = {}
+for agent_id, session in pairs(sessions) do
+  shells[agent_id] = tmux.shells(tmux.screen(leader.config, session.name))
+end
 local out = board.render(loaded, {
   asks = needs.asks,
   asking = needs.asking,
   width = math.min(columns, 100),
   board_id = _G.arg and _G.arg[2],
-  sessions = tmux.agents(leader.config, loaded.id, loaded.team, tmux.running(leader.config)),
+  sessions = sessions,
+  shells = shells,
   working_seconds = leader.config.working_seconds,
 })
 table.remove(out.lines)

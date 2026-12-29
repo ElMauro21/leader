@@ -65,23 +65,8 @@ local function home_of(view)
   return view.config.homes .. "/" .. view.project.id
 end
 
-local function first_worker(view)
-  local lead = lead_of(view)
-  local fallback
-  for _, wanted in ipairs({ "working", "idle", "off" }) do
-    for _, agent in ipairs(view.project.team) do
-      if agent ~= lead then
-        fallback = fallback or agent
-        if board.state(view.sessions[agent.id], view.config.working_seconds) == wanted then
-          return agent
-        end
-      end
-    end
-  end
-  return fallback
-end
-
 local quit
+local close_ask
 
 ---The keys every pane shares: close the view, move between panes, and keep its buffer.
 local function bind(view, buf)
@@ -113,13 +98,8 @@ local function put(view, pane, buf, label)
   end
 end
 
-local function show_terminal(view, pane, argv, label)
-  local typing = api.nvim_get_mode().mode == "t"
-  local buf = api.nvim_create_buf(false, false)
-  put(view, pane, buf, label)
-  api.nvim_buf_call(buf, function()
-    vim.fn.jobstart(argv, { term = true })
-  end)
+---The keys of a terminal: back to the board, stop typing, and a real escape for its agent.
+local function terminal_keys(view, buf, agent_id)
   local config = view.config
   if config.to_board then
     vim.keymap.set("t", config.to_board, function()
@@ -133,9 +113,19 @@ local function show_terminal(view, pane, argv, label)
   end
   if config.interrupt then
     vim.keymap.set("n", config.interrupt, function()
-      M.interrupt(view, pane)
+      M.interrupt(view, agent_id)
     end, { buffer = buf, silent = true, desc = "Leader: send a real escape to this agent" })
   end
+end
+
+local function show_terminal(view, pane, argv, label)
+  local typing = api.nvim_get_mode().mode == "t"
+  local buf = api.nvim_create_buf(false, false)
+  put(view, pane, buf, label)
+  api.nvim_buf_call(buf, function()
+    vim.fn.jobstart(argv, { term = true })
+  end)
+  terminal_keys(view, buf, nil)
   plain(view.wins[pane])
   if typing and vim.bo[api.nvim_get_current_buf()].buftype == "terminal" then
     vim.cmd.startinsert()
@@ -149,17 +139,36 @@ local function show_message(view, pane, lines, label)
   put(view, pane, buf, label)
 end
 
+local function terminal_runs(buf)
+  local job = buf and api.nvim_buf_is_valid(buf) and vim.b[buf].terminal_job_id
+  return job ~= nil and job ~= false and vim.fn.jobwait({ job }, 0)[1] == -1
+end
+
 local function show_lead(view)
   local lead = lead_of(view)
   local session = lead and view.sessions[lead.id]
-  local key = session and session.name or false
+  local live = session ~= nil and not session.ended
+  local key = session and (session.name .. (session.ended and ":ended" or "")) or false
   local note = view.waking and "Waking the team…" or (view.config.wake and "Press w on the board to wake the team." or nil)
-  if view.shown.lead == key and (key or view.shown.note == note) then
-    return
+  if view.shown.lead == key then
+    if live and terminal_runs(view.bufs.lead) then
+      return
+    end
+    if not live and view.shown.note == note then
+      return
+    end
   end
   view.shown.lead, view.shown.note = key, note
-  if session then
-    show_terminal(view, "lead", tmux.attach(view.config, session.name, false), lead.name .. " · lead · i types")
+  if live then
+    show_terminal(view, "lead", tmux.attach(view.config, session.name), lead.name .. " · lead · i types")
+  elseif session then
+    local back = view.config.wake and "Press w on the board: it comes back with the same conversation." or nil
+    show_message(view, "lead", {
+      "",
+      ("  %s's session ended."):format(lead.name),
+      "",
+      "  " .. (view.waking and "Waking the team…" or back or "Start it again to go on."),
+    }, lead.name .. " · ended")
   else
     show_message(view, "lead", {
       "",
@@ -170,21 +179,36 @@ local function show_lead(view)
   end
 end
 
-local function show_live(view)
-  local agent = agent_of(view, view.selected)
-  if not agent then
+local function say(text, level)
+  vim.notify("leader: " .. text, level or vim.log.levels.INFO)
+end
+
+---The session of an agent that can be shown and written to. Says why when there is none.
+local function session_for(view, agent_id)
+  local agent = agent_of(view, agent_id)
+  local session = agent and view.sessions[agent.id]
+  if not session then
+    say(("%s is not running."):format(agent and agent.name or agent_id))
+    return nil
+  end
+  if session.ended then
+    say(("%s's session ended. Press w on the board to bring it back."):format(agent.name))
+    return nil
+  end
+  return session, agent
+end
+
+local function close_agent(view)
+  local shown = view.agent
+  if not shown then
     return
   end
-  local session = view.sessions[agent.id]
-  local key = agent.id .. ":" .. (session and session.name or "")
-  if view.shown.live == key then
-    return
+  view.agent = nil
+  if api.nvim_win_is_valid(shown.win) then
+    pcall(api.nvim_win_close, shown.win, true)
   end
-  view.shown.live = key
-  if session then
-    show_terminal(view, "live", tmux.attach(view.config, session.name, true), agent.name .. " · live · i types")
-  else
-    show_message(view, "live", { "", ("  %s is not running."):format(agent.name) }, agent.name .. " · off")
+  if api.nvim_buf_is_valid(shown.buf) then
+    pcall(api.nvim_buf_delete, shown.buf, { force = true })
   end
 end
 
@@ -193,6 +217,7 @@ local function draw(view)
     width = math.max(20, api.nvim_win_get_width(view.wins.board) - 1),
     board_id = view.board_id,
     sessions = view.sessions,
+    shells = view.shells,
     working_seconds = view.config.working_seconds,
     asks = view.needs.asks,
     asking = view.needs.asking,
@@ -201,10 +226,6 @@ local function draw(view)
     vim.bo[view.board_buf].modifiable = true
     api.nvim_buf_set_lines(view.board_buf, 0, -1, false, out.lines)
     vim.bo[view.board_buf].modifiable = false
-    if #out.lines ~= #(view.lines or {}) then
-      local room = api.nvim_win_get_height(view.wins.board) + api.nvim_win_get_height(view.wins.live)
-      api.nvim_win_set_height(view.wins.board, math.max(3, math.min(#out.lines, math.floor(room * 0.6))))
-    end
   end
   api.nvim_buf_clear_namespace(view.board_buf, ns, 0, -1)
   for _, mark in ipairs(out.marks) do
@@ -232,9 +253,36 @@ local function release(view)
     view.timer = nil
   end
   views[view] = nil
-  for _, buf in ipairs({ view.bufs.lead, view.bufs.live, view.board_buf }) do
+  close_agent(view)
+  close_ask(view)
+  for _, buf in ipairs({ view.bufs.lead, view.board_buf }) do
     if buf and api.nvim_buf_is_valid(buf) then
       pcall(api.nvim_buf_delete, buf, { force = true })
+    end
+  end
+end
+
+---Asks every running agent's terminal how many shells it keeps running, without waiting.
+---The board is drawn again when an answer changes what it shows.
+local function count_shells(view)
+  for agent_id in pairs(view.shells) do
+    if not view.sessions[agent_id] then
+      view.shells[agent_id] = nil
+    end
+  end
+  for agent_id, session in pairs(view.sessions) do
+    if not view.counting[agent_id] and not session.ended then
+      view.counting[agent_id] = true
+      tmux.screen(view.config, session.name, function(screen)
+        view.counting[agent_id] = nil
+        local count = tmux.shells(screen)
+        if views[view] and view.sessions[agent_id] and view.shells[agent_id] ~= count then
+          view.shells[agent_id] = count
+          if alive(view) then
+            draw(view)
+          end
+        end
+      end)
     end
   end
 end
@@ -257,13 +305,9 @@ function M.refresh(view)
   end
   view.sessions = tmux.agents(view.config, view.project.id, view.project.team, tmux.running(view.config))
   view.needs = project.needs(home_of(view))
-  if not agent_of(view, view.selected) then
-    local worker = first_worker(view)
-    view.selected = worker and worker.id or nil
-  end
+  count_shells(view)
   draw(view)
   show_lead(view)
-  show_live(view)
 end
 
 local function open_detail(lines, title)
@@ -304,6 +348,166 @@ local function item_under_cursor(view)
   return view.items[api.nvim_win_get_cursor(view.wins.board)[1]]
 end
 
+---Opens an agent's own terminal over the view, at the size it is shown, ready to type.
+---Its window follows that size, so its prompt and its menus are on screen. The close key
+---and the key that goes to the board both put it away; the agent keeps running.
+---@param view table
+---@param agent_id string
+---@return boolean opened
+function M.open_agent(view, agent_id)
+  local session, agent = session_for(view, agent_id)
+  if not session then
+    return false
+  end
+  close_agent(view)
+  local share = view.config.agent_size
+  local width = math.max(20, math.min(vim.o.columns - 2, math.floor(vim.o.columns * share)))
+  local height = math.max(5, math.min(vim.o.lines - 4, math.floor(vim.o.lines * share)))
+  local buf = api.nvim_create_buf(false, false)
+  local win = api.nvim_open_win(buf, true, {
+    relative = "editor",
+    width = width,
+    height = height,
+    row = math.max(0, math.floor((vim.o.lines - height) / 2) - 1),
+    col = math.max(0, math.floor((vim.o.columns - width) / 2)),
+    border = "rounded",
+    style = "minimal",
+    title = (" %s · i types · %s closes "):format(agent.name, view.config.close or "q"),
+  })
+  view.agent = { win = win, buf = buf, id = agent.id }
+  vim.fn.jobstart(tmux.attach(view.config, session.name), { term = true })
+  terminal_keys(view, buf, agent.id)
+  vim.keymap.set("n", view.config.close or "q", function()
+    M.to_board(view)
+  end, { buffer = buf, nowait = true, silent = true, desc = "Leader: put this agent's terminal away" })
+  for _, key in ipairs(view.config.quiet or {}) do
+    vim.keymap.set("n", key, "<Nop>", { buffer = buf, nowait = true, silent = true })
+  end
+  api.nvim_create_autocmd("WinLeave", {
+    buffer = buf,
+    callback = function()
+      vim.schedule(function()
+        if view.agent and view.agent.buf == buf and api.nvim_get_current_win() ~= win then
+          close_agent(view)
+        end
+      end)
+    end,
+  })
+  vim.cmd.startinsert()
+  return true
+end
+
+close_ask = function(view)
+  local shown = view.ask
+  if not shown then
+    return
+  end
+  view.ask = nil
+  vim.cmd.stopinsert()
+  for _, win in ipairs({ shown.input_win, shown.detail_win }) do
+    if api.nvim_win_is_valid(win) then
+      pcall(api.nvim_win_close, win, true)
+    end
+  end
+end
+
+---Opens what an agent asked of the user, with a box under it to write the answer.
+---Enter sends what was written to the agent that asked and closes its ask; so does the
+---close key. An empty box sends nothing, and `<C-c>` throws away what was written.
+---@param view table
+---@param ask_id string
+---@return boolean opened
+function M.open_ask(view, ask_id)
+  local lines = board.ask_detail(view.project, view.needs, ask_id)
+  if not lines then
+    return false
+  end
+  if not view.config.settle then
+    open_detail(lines, "For you")
+    return true
+  end
+  close_ask(view)
+  local columns = 0
+  for _, line in ipairs(lines) do
+    columns = math.max(columns, vim.fn.strdisplaywidth(line))
+  end
+  local box = 3
+  local width = math.max(20, math.min(math.max(columns + 2, 60), vim.o.columns - 8))
+  local height = math.max(1, math.min(#lines, vim.o.lines - 8 - box))
+  local row = math.max(0, math.floor((vim.o.lines - height - box - 4) / 2) - 1)
+  local col = math.max(0, math.floor((vim.o.columns - width) / 2))
+  local close_key = view.config.close or "q"
+
+  local function float(buf, enter, opts)
+    vim.bo[buf].bufhidden = "wipe"
+    local win = api.nvim_open_win(buf, enter, vim.tbl_extend("force", {
+      relative = "editor",
+      width = width,
+      col = col,
+      border = "rounded",
+      style = "minimal",
+    }, opts))
+    api.nvim_set_option_value("wrap", true, { win = win })
+    api.nvim_set_option_value("linebreak", true, { win = win })
+    return win
+  end
+
+  local detail_buf = api.nvim_create_buf(false, true)
+  api.nvim_buf_set_lines(detail_buf, 0, -1, false, lines)
+  vim.bo[detail_buf].modifiable = false
+  local detail_win = float(detail_buf, false, { height = height, row = row, title = " For you " })
+  local input_buf = api.nvim_create_buf(false, true)
+  local input_win = float(input_buf, true, {
+    height = box,
+    row = row + height + 2,
+    title = (" Your answer · <CR> sends · %s closes "):format(close_key),
+  })
+  view.ask = { id = ask_id, detail_win = detail_win, input_win = input_win, input_buf = input_buf }
+
+  local function written()
+    local text = table.concat(api.nvim_buf_get_lines(input_buf, 0, -1, false), " ")
+    return vim.trim((text:gsub("%s+", " ")))
+  end
+  local function send()
+    local text = written()
+    if text == "" then
+      return false
+    end
+    close_ask(view)
+    M.settle(view, "done", ask_id, text)
+    return true
+  end
+  local function map(buf, modes, key, action)
+    vim.keymap.set(modes, key, action, { buffer = buf, nowait = true, silent = true })
+  end
+  map(input_buf, { "n", "i" }, "<CR>", function()
+    if not send() then
+      say("Write your answer first. " .. close_key .. " closes.")
+    end
+  end)
+  map(input_buf, { "n", "i" }, "<C-c>", function() close_ask(view) end)
+  for _, buf in ipairs({ input_buf, detail_buf }) do
+    map(buf, "n", close_key, function()
+      if not send() then
+        close_ask(view)
+      end
+    end)
+    api.nvim_create_autocmd("WinLeave", {
+      buffer = buf,
+      callback = function()
+        vim.schedule(function()
+          local current = api.nvim_get_current_win()
+          if view.ask and view.ask.input_buf == input_buf and current ~= input_win and current ~= detail_win then
+            close_ask(view)
+          end
+        end)
+      end,
+    })
+  end
+  vim.cmd.startinsert()
+  return true
+end
+
 ---Opens what the cursor is on: an agent's terminal or a task's detail.
 ---@param view table
 function M.select(view)
@@ -316,7 +520,7 @@ function M.select(view)
     return
   end
   if item.kind == "ask" then
-    open_detail(board.ask_detail(view.project, view.needs, item.id), "For you")
+    M.open_ask(view, item.id)
     return
   end
   if item.kind ~= "agent" then
@@ -326,8 +530,7 @@ function M.select(view)
     M.to_lead(view)
     return
   end
-  view.selected = item.id
-  show_live(view)
+  M.open_agent(view, item.id)
 end
 
 ---Puts the cursor in the lead's terminal, ready to type.
@@ -381,12 +584,12 @@ end
 
 ---Sends a real escape to an agent, the way a person interrupts it.
 ---@param view table
----@param pane string? "live" for the agent shown below; the lead otherwise
+---@param agent_id string? the lead when left out
 ---@return boolean sent
-function M.interrupt(view, pane)
+function M.interrupt(view, agent_id)
   local agent
-  if pane == "live" then
-    agent = agent_of(view, view.selected)
+  if agent_id then
+    agent = agent_of(view, agent_id)
   else
     agent = lead_of(view)
   end
@@ -394,24 +597,96 @@ function M.interrupt(view, pane)
   return session ~= nil and tmux.send(view.config, session.name, "Escape")
 end
 
----Answers what an agent asked of the user, on the line under the cursor: the user did it,
----or will not. The agent that asked is told by the engine.
+---Tells an agent which model or effort to use, the way it is typed in its terminal:
+---`/model sonnet`, `/effort high`. Nothing is typed over a menu, a question or a line
+---that is half written. Afterwards the agent's own answer is read back and said.
+---@param view table
+---@param agent_id string
+---@param what "model"|"effort"
+---@param value string
+---@param on_done fun(answer: string?)? called with what the agent answered, or nil
+---@return boolean typed
+function M.set(view, agent_id, what, value, on_done)
+  local config = view.config
+  local session, agent = session_for(view, agent_id)
+  if not session then
+    return false
+  end
+  local typed = tmux.prompt(tmux.screen(config, session.name))
+  if typed == nil then
+    say(("%s has a menu or a question open. <CR> on its line opens its terminal."):format(agent.name), vim.log.levels.WARN)
+    return false
+  end
+  if typed ~= "" then
+    say(("%s has a line half written. <CR> on its line opens its terminal."):format(agent.name), vim.log.levels.WARN)
+    return false
+  end
+  if not tmux.write(config, session.name, ("/%s %s"):format(what, value)) then
+    say(("%s could not be written to."):format(agent.name), vim.log.levels.WARN)
+    return false
+  end
+  vim.defer_fn(function()
+    tmux.send(config, session.name, "Enter")
+    vim.defer_fn(function()
+      tmux.screen(config, session.name, function(screen)
+        local answer = tmux.answer(screen, what)
+        if answer then
+          say(("%s · %s %s"):format(agent.name, what, answer))
+        else
+          say(("%s did not answer to /%s %s. <CR> on its line opens its terminal."):format(agent.name, what, value), vim.log.levels.WARN)
+        end
+        if on_done then
+          on_done(answer)
+        end
+      end)
+    end, config.answer_ms)
+  end, config.enter_ms)
+  return true
+end
+
+---Asks which model or effort the agent under the cursor should use, and tells it.
+---@param view table
+---@param what "model"|"effort"
+function M.choose(view, what)
+  local item = item_under_cursor(view)
+  local agent = item and item.kind == "agent" and agent_of(view, item.id)
+  local choices = what == "model" and view.config.models or view.config.efforts
+  if not agent or not choices then
+    return
+  end
+  vim.ui.select(choices, { prompt = ("%s · %s"):format(agent.name, what) }, function(choice)
+    if choice then
+      M.set(view, agent.id, what, choice)
+    end
+  end)
+end
+
+---Answers what an agent asked of the user: the user did it, or will not. The agent that
+---asked is told by the engine, with the user's own words when there are any.
 ---@param view table
 ---@param status "done"|"dismissed"
+---@param ask_id string? the ask on the line under the cursor when left out
+---@param note string? what the user answers, in one line
 ---@return boolean sent
-function M.settle(view, status)
-  local item = item_under_cursor(view)
+function M.settle(view, status, ask_id, note)
   local settle = view.config.settle
-  if not settle or not item or item.kind ~= "ask" then
+  if not ask_id then
+    local item = item_under_cursor(view)
+    ask_id = item and item.kind == "ask" and item.id or nil
+  end
+  if not settle or not ask_id then
     return false
   end
   local argv = vim.list_extend(vim.deepcopy(settle), {
     status == "done" and "done" or "dismiss",
     view.root,
-    item.id,
+    ask_id,
     "--home",
     home_of(view),
   })
+  if note and note ~= "" then
+    argv[#argv + 1] = "--note=" .. note
+  end
   local ok = pcall(vim.system, argv, { text = true }, vim.schedule_wrap(function(result)
     if result.code ~= 0 then
       vim.notify(vim.trim(result.stderr or "") ~= "" and vim.trim(result.stderr) or "leader: the answer was not saved", vim.log.levels.WARN)
@@ -430,6 +705,7 @@ end
 ---@param view table
 function M.to_board(view)
   vim.cmd.stopinsert()
+  close_agent(view)
   api.nvim_set_current_win(view.wins.board)
 end
 
@@ -512,8 +788,6 @@ function M.open(root, config, standalone)
   local lead_win = api.nvim_get_current_win()
   vim.cmd("botright vsplit")
   local board_win = api.nvim_get_current_win()
-  vim.cmd("belowright split")
-  local live_win = api.nvim_get_current_win()
   api.nvim_win_set_width(board_win, math.max(40, math.floor(vim.o.columns * config.board_width)))
 
   local board_buf = api.nvim_create_buf(false, true)
@@ -530,10 +804,12 @@ function M.open(root, config, standalone)
     project = loaded,
     stamp = project.stamp(root),
     tab = api.nvim_get_current_tabpage(),
-    wins = { lead = lead_win, board = board_win, live = live_win },
+    wins = { lead = lead_win, board = board_win },
     bufs = {},
     shown = {},
     sessions = {},
+    shells = {},
+    counting = {},
     needs = { asks = {}, asking = {} },
     items = {},
     board_buf = board_buf,
@@ -554,6 +830,8 @@ function M.open(root, config, standalone)
     w = function() M.wake(view) end,
     d = function() M.settle(view, "done") end,
     x = function() M.settle(view, "dismissed") end,
+    m = function() M.choose(view, "model") end,
+    e = function() M.choose(view, "effort") end,
   }
   for key, action in pairs(keys) do
     vim.keymap.set("n", key, action, { buffer = board_buf, nowait = true, silent = true })
