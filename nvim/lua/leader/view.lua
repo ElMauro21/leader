@@ -67,6 +67,19 @@ end
 
 local quit
 local close_ask
+local sync_mouse
+
+local SCROLL = {
+  up = { key = "PPage" },
+  down = { key = "NPage" },
+  top = { key = "C-Home" },
+  bottom = { key = "C-End" },
+  line_up = { wheel = "\27[<64;10;5M" },
+  line_down = { wheel = "\27[<65;10;5M" },
+}
+local WHEEL_LINES = 3
+local TURN_MS = 1400
+local mouse_before
 
 ---The keys every pane shares: close the view, move between panes, and keep its buffer.
 local function bind(view, buf)
@@ -98,9 +111,62 @@ local function put(view, pane, buf, label)
   end
 end
 
+---Whether `count` lines up (`k`) or down (`j`) would take the cursor past what the window
+---shows, which is where the window itself would scroll: `scrolloff` lines before its edge.
+local function leaves_screen(key, count)
+  local line = api.nvim_win_get_cursor(0)[1]
+  local first, last = vim.fn.line("w0"), vim.fn.line("w$")
+  local margin = math.min(vim.wo.scrolloff, math.floor((api.nvim_win_get_height(0) - 1) / 2))
+  if key == "k" then
+    return line - count < (first > 1 and first + margin or 1)
+  end
+  return line + count > (last < api.nvim_buf_line_count(0) and last - margin or last)
+end
+
+---The keys that move through a conversation from a terminal that is not being typed in.
+---Inside the screen `j` and `k` move the cursor as always; on its first or last line they
+---move the conversation instead, the way a buffer scrolls.
+local function scroll_keys(view, buf, agent_id)
+  local keys = view.config.scroll
+  local function map(key, action)
+    vim.keymap.set("n", key, action, { buffer = buf, nowait = true, silent = true, desc = "Leader: move through the conversation" })
+  end
+  local function go(how, count)
+    return function()
+      M.scroll(view, agent_id, how, count)
+    end
+  end
+  if keys then
+    for how, key in pairs({ up = keys.up, down = keys.down, top = keys.top, bottom = keys.bottom }) do
+      if key then
+        map(key, go(how))
+      end
+    end
+    map("<PageUp>", go("up"))
+    map("<PageDown>", go("down"))
+    if keys.lines then
+      for key, how in pairs({ k = "line_up", j = "line_down" }) do
+        map(key, function()
+          local count = vim.v.count1
+          if leaves_screen(key, count) then
+            M.scroll(view, agent_id, how, count)
+          else
+            vim.cmd.normal({ args = { count .. key }, bang = true })
+          end
+        end)
+      end
+    end
+  end
+  if view.config.wheel then
+    map("<ScrollWheelUp>", go("line_up", WHEEL_LINES))
+    map("<ScrollWheelDown>", go("line_down", WHEEL_LINES))
+  end
+end
+
 ---The keys of a terminal: back to the board, stop typing, and a real escape for its agent.
 local function terminal_keys(view, buf, agent_id)
   local config = view.config
+  scroll_keys(view, buf, agent_id)
   if config.to_board then
     vim.keymap.set("t", config.to_board, function()
       M.to_board(view)
@@ -255,6 +321,7 @@ local function release(view)
   views[view] = nil
   close_agent(view)
   close_ask(view)
+  sync_mouse()
   for _, buf in ipairs({ view.bufs.lead, view.board_buf }) do
     if buf and api.nvim_buf_is_valid(buf) then
       pcall(api.nvim_buf_delete, buf, { force = true })
@@ -582,6 +649,40 @@ function M.wake(view)
   return true
 end
 
+---Moves through an agent's conversation. Claude Code keeps the whole screen and scrolls
+---its own conversation, so neither tmux nor the terminal buffer holds what is above: it is
+---asked to move, with the page keys, or with the wheel for single lines. It takes a turn of
+---the wheel within about a second and a half for a bounce and drops its first line, so a
+---quick turn sends one more.
+---@param view table
+---@param agent_id string? the lead when left out
+---@param how "up"|"down"|"top"|"bottom"|"line_up"|"line_down"
+---@param count integer? lines, for line_up and line_down
+---@return boolean sent
+function M.scroll(view, agent_id, how, count)
+  local agent
+  if agent_id then
+    agent = agent_of(view, agent_id)
+  else
+    agent = lead_of(view)
+  end
+  local session = agent and view.sessions[agent.id]
+  local move = SCROLL[how]
+  if not session or session.ended or not move then
+    return false
+  end
+  if move.key then
+    return tmux.send(view.config, session.name, move.key)
+  end
+  count = math.max(1, count or 1)
+  local last, now = view.wheeled[session.name], vim.uv.now()
+  if last and last.how ~= how and now - last.at < TURN_MS then
+    count = count + 1
+  end
+  view.wheeled[session.name] = { how = how, at = now }
+  return tmux.write(view.config, session.name, string.rep(move.wheel, count))
+end
+
 ---Sends a real escape to an agent, the way a person interrupts it.
 ---@param view table
 ---@param agent_id string? the lead when left out
@@ -810,6 +911,7 @@ function M.open(root, config, standalone)
     sessions = {},
     shells = {},
     counting = {},
+    wheeled = {},
     needs = { asks = {}, asking = {} },
     items = {},
     board_buf = board_buf,
@@ -858,6 +960,35 @@ function M.open(root, config, standalone)
   M.wake(view)
   return view
 end
+
+---Lets the mouse wheel reach Claude Code while the cursor is in a terminal of a view, and
+---puts the user's own `mouse` setting back as soon as it leaves.
+sync_mouse = function()
+  local buf = api.nvim_get_current_buf()
+  local wanted = false
+  for view in pairs(views) do
+    local inside = buf == view.bufs.lead or (view.agent ~= nil and buf == view.agent.buf)
+    if view.config.wheel and inside and vim.bo[buf].buftype == "terminal" then
+      wanted = true
+    end
+  end
+  if wanted and vim.o.mouse ~= "a" then
+    if mouse_before == nil then
+      mouse_before = vim.o.mouse
+    end
+    vim.o.mouse = "a"
+  elseif not wanted and mouse_before ~= nil then
+    vim.o.mouse = mouse_before
+    mouse_before = nil
+  end
+end
+
+api.nvim_create_autocmd({ "WinEnter", "BufEnter", "TermOpen", "WinClosed" }, {
+  group = group,
+  callback = function()
+    vim.schedule(sync_mouse)
+  end,
+})
 
 api.nvim_create_autocmd("TabClosed", {
   group = group,

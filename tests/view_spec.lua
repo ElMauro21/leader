@@ -676,6 +676,131 @@ return {
     end)
   end },
 
+  { "the conversation of the lead moves with the page keys, the top and the bottom", function()
+    start("hq-demo-mauro", "exec cat -v")
+    with_view({}, function(view, ui)
+      for _, key in ipairs({ "<C-u>", "<C-d>", "gg", "G", "k", "j", "<PageUp>", "<PageDown>" }) do
+        h.truthy(local_map(view.bufs.lead, "n", key), "the lead maps " .. key)
+        h.eq(nil, local_map(view.board_buf, "n", key), "the board keeps " .. key)
+      end
+      local sent = { up = "^[[5~", down = "^[[6~", top = "^[[1;5H", bottom = "^[[1;5F" }
+      for _, how in ipairs({ "up", "down", "top", "bottom" }) do
+        h.eq(true, ui.scroll(view, nil, how))
+        vim.wait(3000, function() return screen_of("hq-demo-mauro"):find(sent[how], 1, true) ~= nil end, 50)
+        h.has(screen_of("hq-demo-mauro"), sent[how])
+      end
+      local_map(view.bufs.lead, "n", "<C-u>").callback()
+      vim.wait(3000, function() return select(2, screen_of("hq-demo-mauro"):gsub("%^%[%[5~", "")) == 2 end, 50)
+      h.eq(2, select(2, screen_of("hq-demo-mauro"):gsub("%^%[%[5~", "")))
+    end)
+  end },
+
+  { "single lines move with the wheel's own signal, one more on a quick turn", function()
+    start("hq-demo-mauro", "exec cat -v")
+    with_view({}, function(view, ui)
+      local up, down = "^[[<64;10;5M", "^[[<65;10;5M"
+      local function count(signal)
+        return select(2, screen_of("hq-demo-mauro"):gsub("\n", ""):gsub(vim.pesc(signal), ""))
+      end
+      h.eq(true, ui.scroll(view, nil, "line_up"))
+      vim.wait(3000, function() return count(up) == 1 end, 50)
+      h.eq(1, count(up))
+      ui.scroll(view, nil, "line_up", 2)
+      vim.wait(3000, function() return count(up) == 3 end, 50)
+      h.eq(3, count(up))
+      ui.scroll(view, nil, "line_down")
+      vim.wait(3000, function() return count(down) == 2 end, 50)
+      h.eq(2, count(down), "the first one after a quick turn is dropped by Claude Code")
+      h.eq(3, count(up))
+      vim.wait(1500)
+      ui.scroll(view, nil, "line_up")
+      vim.wait(3000, function() return count(up) == 4 end, 50)
+      vim.wait(200)
+      h.eq(4, count(up), "a slow turn is not a bounce")
+    end)
+  end },
+
+  { "k and j move the cursor inside the screen and the conversation at its edges", function()
+    start("hq-demo-mauro", "printf 'a\\nb\\nc\\nd\\n'; exec cat -v")
+    with_view({}, function(view)
+      vim.cmd.stopinsert()
+      vim.api.nvim_set_current_win(view.wins.lead)
+      vim.wait(3000, function() return text(view.wins.lead):find("d", 1, true) ~= nil end, 50)
+      local function wheels()
+        return select(2, screen_of("hq-demo-mauro"):gsub("%^%[%[<6", ""))
+      end
+      local top = vim.fn.line("w0")
+      vim.api.nvim_win_set_cursor(view.wins.lead, { top + 2, 0 })
+      local_map(view.bufs.lead, "n", "k").callback()
+      h.eq(top + 1, vim.api.nvim_win_get_cursor(view.wins.lead)[1])
+      vim.wait(200)
+      h.eq(0, wheels(), "inside the screen nothing is sent")
+      vim.api.nvim_win_set_cursor(view.wins.lead, { top, 0 })
+      local_map(view.bufs.lead, "n", "k").callback()
+      vim.wait(3000, function() return wheels() == 1 end, 50)
+      h.eq(1, wheels())
+      h.eq(top, vim.api.nvim_win_get_cursor(view.wins.lead)[1])
+    end)
+  end },
+
+  { "an open agent's conversation moves the same way, and only its own", function()
+    start("hq-demo-nana", "exec cat -v")
+    start("hq-demo-mauro", "exec cat -v")
+    with_view({}, function(view, ui)
+      ui.open_agent(view, "nana")
+      h.truthy(local_map(view.agent.buf, "n", "<C-u>"), "the agent's terminal maps <C-u>")
+      local_map(view.agent.buf, "n", "<C-u>").callback()
+      vim.wait(3000, function() return screen_of("hq-demo-nana"):find("^[[5~", 1, true) ~= nil end, 50)
+      h.has(screen_of("hq-demo-nana"), "^[[5~")
+      h.lacks(screen_of("hq-demo-mauro"), "^[[5~")
+      h.eq(false, ui.scroll(view, "camilin", "up"))
+      h.eq(false, ui.scroll(view, "nana", "sideways"))
+    end)
+  end },
+
+  { "the wheel is let through only while the cursor is in a terminal of the view", function()
+    vim.wait(100)
+    local before = vim.o.mouse
+    vim.o.mouse = ""
+    local ok, err = pcall(with_view, { "hq-demo-mauro", "hq-demo-nana" }, function(view, ui)
+      local function mouse_is(wanted)
+        vim.wait(1000, function() return vim.o.mouse == wanted end, 20)
+        return vim.o.mouse
+      end
+      h.truthy(local_map(view.bufs.lead, "n", "<ScrollWheelUp>"), "the wheel is mapped when not typing")
+      vim.api.nvim_set_current_win(view.wins.lead)
+      h.eq("a", mouse_is("a"))
+      vim.api.nvim_set_current_win(view.wins.board)
+      h.eq("", mouse_is(""))
+      ui.open_agent(view, "nana")
+      h.eq("a", mouse_is("a"))
+      ui.to_board(view)
+      h.eq("", mouse_is(""))
+      vim.api.nvim_set_current_win(view.wins.lead)
+      h.eq("a", mouse_is("a"))
+      ui.close(view)
+      h.eq("", mouse_is(""))
+    end)
+    vim.o.mouse = before
+    if not ok then error(err, 0) end
+  end },
+
+  { "with the wheel turned off the mouse setting is never touched", function()
+    vim.wait(100)
+    local before = vim.o.mouse
+    vim.o.mouse = ""
+    local ok, err = pcall(with_view, { "hq-demo-mauro" }, function(view)
+      vim.api.nvim_set_current_win(view.wins.lead)
+      vim.wait(200)
+      h.eq("", vim.o.mouse)
+      h.eq(nil, local_map(view.bufs.lead, "n", "<ScrollWheelUp>"))
+      h.eq(nil, local_map(view.bufs.lead, "n", "<C-u>"))
+      h.truthy(local_map(view.bufs.lead, "n", "sl"), "the other keys stay")
+    end, { wheel = false, scroll = false })
+    vim.o.mouse = before
+    if not ok then error(err, 0) end
+  end },
+
   { "interrupting an agent that is off does nothing", function()
     with_view({ "hq-demo-mauro" }, function(view, ui)
       h.eq(false, ui.interrupt(view, "nana"))

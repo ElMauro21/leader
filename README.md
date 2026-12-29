@@ -115,12 +115,28 @@ always on screen. `q` or `<C-\><C-l>` puts it away; the agent keeps running.
 | the lead or an agent, typing | `<C-\><C-l>` | goes to the board |
 | the lead or an agent, not typing | `i` | types again |
 | the lead or an agent, not typing | `<leader><Esc>` | sends it a real escape: to interrupt it, or to close one of its own menus |
+| the lead or an agent, not typing | `<C-u>` `<C-d>` | moves a page up or down its conversation. `<PageUp>` and `<PageDown>` do too |
+| the lead or an agent, not typing | `gg` `G` | goes to the start of its conversation, or back to the end |
+| the lead or an agent, not typing | `k` `j` | moves the cursor; on the first or last line, moves the conversation a line. `5k` moves five |
+| the lead or an agent | mouse wheel | moves its conversation, typing or not |
 | an agent's terminal, not typing | `q` | puts it away, back to the board |
 | the lead or the board, not typing | `sh` `sl` | goes to the pane on that side |
 | the lead or the board, not typing | `q` | closes the view. The agents keep running |
 | the board | `i` | goes to the lead, typing |
 
 Landing on a terminal never starts typing by itself: press `i`.
+
+### Reading what is above
+
+Claude Code takes the whole screen and scrolls its conversation itself, so neither Neovim
+nor tmux holds the lines above: the terminal buffer is only the screen you see. The keys
+above ask Claude Code to move, and what you read is its own view of the conversation, with
+"Jump to bottom" at the foot while you are up there. `G` goes back to the end; typing does
+too.
+
+The wheel needs Neovim's `mouse`. While the cursor is in the lead's or an agent's terminal
+the view sets it to `a`, and puts your own value back when the cursor leaves. `wheel =
+false` leaves the mouse alone.
 
 An agent no longer receives `<Esc>` while you type, because that key now belongs to Neovim.
 `<leader><Esc>` is how it still gets one.
@@ -170,6 +186,8 @@ require("leader").setup({
   close = "q",                    -- closes the view from any pane; false to disable
   move = { h = "sh", j = "sj", k = "sk", l = "sl" },  -- pane to the left, below, above, right; false to disable
   quiet = { "<S-h>", "<S-l>" },   -- keys that do nothing inside the view
+  scroll = { up = "<C-u>", down = "<C-d>", top = "gg", bottom = "G", lines = true },  -- through a conversation; false to disable
+  wheel = true,                   -- the mouse wheel moves a conversation; false leaves 'mouse' alone
   agent_size = 0.9,               -- share of the screen an agent's terminal takes
   models = { "opus", "fable", "sonnet", "haiku" },         -- what m offers; false takes the key away
   efforts = { "low", "medium", "high", "xhigh", "max" },   -- what e offers; false takes the key away
