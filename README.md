@@ -3,8 +3,8 @@
 Your team of agents in the terminal: you talk to the lead, the lead hands out the work, and
 you watch the board and the agents from Neovim.
 
-It reads the same files JSM HQ writes, so any team built for HQ works unchanged: gritbook,
-grit and the Coninsa projects.
+It reads the same files JSM HQ writes, so any team built for HQ works unchanged: gritbook
+and grit.
 
 ## Where it stands
 
