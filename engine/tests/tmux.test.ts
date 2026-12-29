@@ -54,6 +54,20 @@ test("a session whose program ended, with its screen kept, is told from one that
   call("kill-session", "-t", "hq-demo-gone");
 });
 
+test("a started session has no bar of tmux's own, takes the mouse and keeps its last screen", async () => {
+  assert.equal(tmux.start("hq-demo-new", tmpdir(), ["sh", "-c", "echo bye; sleep 0.3"]), true);
+  const option = (name: string) => call("show-options", "-A", "-t", "=hq-demo-new:", "-v", name).trim();
+  assert.equal(call("show-options", "-t", "hq-demo-new", "-v", "status").trim(), "off");
+  assert.equal(call("show-options", "-t", "hq-demo-new", "-v", "mouse").trim(), "on");
+  assert.equal(tmux.ended("hq-demo-new"), false);
+  await sleep(700);
+  assert.equal(tmux.sessions().has("hq-demo-new"), true);
+  assert.equal(tmux.ended("hq-demo-new"), true);
+  assert.match(option("remain-on-exit"), /^on/);
+  assert.match(tmux.screen("hq-demo-new"), /bye/);
+  assert.equal(tmux.kill("hq-demo-new"), true);
+});
+
 test("typing into a session that does not exist says so", () => {
   assert.equal(tmux.type("hq-demo-nobody", "hello"), false);
   assert.equal(tmux.enter("hq-demo"), false);

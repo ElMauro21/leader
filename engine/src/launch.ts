@@ -135,7 +135,9 @@ async function startEngine(launch: Launch, team: Team): Promise<Outcome> {
   const session = engineSession(team);
   const answers = launch.portAnswers ?? portAnswers;
   const { port } = team.project;
-  if (launch.tmux.sessions().has(session)) return { who, result: "running" };
+  const left = launch.tmux.sessions().has(session);
+  if (left && !launch.tmux.ended(session)) return { who, result: "running" };
+  if (left) launch.tmux.kill(session);
   if (await servedByAnother(team, launch.tmux, answers)) {
     return { who, result: "left", detail: `port ${port} already answers: JSM HQ runs this project` };
   }
@@ -144,7 +146,7 @@ async function startEngine(launch: Launch, team: Team): Promise<Outcome> {
   }
   for (let waited = 0; waited < 50; waited++) {
     if (await answers(port)) return { who, result: "started" };
-    if (!launch.tmux.sessions().has(session)) break;
+    if (!launch.tmux.sessions().has(session) || launch.tmux.ended(session)) break;
     await sleep(100);
   }
   const detail = launch.tmux.screen(session) || "it stopped at once";
@@ -175,7 +177,8 @@ async function startAgent(launch: Launch, team: Team, agent: Agent, token: strin
     const program = agentProgram(launch, agent, session, folder, existed === false, resume);
     if (!tmux.start(session, folder, program)) throw new Error("tmux could not start its session.");
     await sleep(launch.settleMs ?? 1500);
-    if (!tmux.sessions().has(session)) {
+    if (!tmux.sessions().has(session) || tmux.ended(session)) {
+      tmux.kill(session);
       throw new Error(`it stopped at once. Run it yourself to see why: cd ${folder} && ${program.join(" ")}`);
     }
     const back = left ? { detail: "its session had ended: it goes on with the same conversation" } : {};

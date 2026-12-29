@@ -237,6 +237,28 @@ test("a session that dies at once is reported with the command to try", async ()
   assert.match(outcomes[1].detail ?? "", /stopped at once.*cd .*mauro && claude --mcp-config/);
 });
 
+test("a session whose program ends at once is reported too, and its last screen is not left behind", async () => {
+  const { launch, tmux } = setup();
+  const start = tmux.start;
+  tmux.start = (session, folder, program) => {
+    const started = start(session, folder, program);
+    if (!session.endsWith("engine")) tmux.end(session);
+    return started;
+  };
+  const outcomes = await up(launch);
+  assert.deepEqual(results(outcomes), ["engine started", "Mauro failed", "Nana failed", "Camilin failed"]);
+  assert.match(outcomes[1].detail ?? "", /stopped at once/);
+  assert.deepEqual([...tmux.sessions().keys()], ["leader-demo-engine"]);
+});
+
+test("an engine whose program ended is started again", async () => {
+  const running = { "leader-demo-engine": 400, "hq-demo-mauro": 1, "hq-demo-nana": 1, "hq-demo-camilin": 1 };
+  const { root, tmux, launch } = setup({}, running, { "leader-demo-engine": "Error: it crashed" });
+  assert.deepEqual(results(await up(launch)), ["engine started", "Mauro running", "Nana running", "Camilin running"]);
+  assert.deepEqual(tmux.killed, ["leader-demo-engine"]);
+  assert.deepEqual(tmux.started, [{ session: "leader-demo-engine", folder: root, program: ["node", "main.ts", root] }]);
+});
+
 test("the team goes home: sessions end, sandboxes stop, the engine ends", () => {
   const { launch, tmux, calls } = setup({}, { "leader-demo-engine": 5, "hq-demo-mauro": 5, "hq-demo-nana": 5, "hq-other-nana": 5 });
   assert.deepEqual(results(down(launch)), ["Mauro stopped", "Nana stopped", "Camilin off", "engine stopped"]);

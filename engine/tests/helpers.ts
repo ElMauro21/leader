@@ -27,6 +27,7 @@ export function writePlanText(root: string, text: string): void {
 /** A tmux that remembers what it was asked and runs nothing. */
 export function fakeTmux(quiet: Record<string, number> = {}, lastScreens: Record<string, string> = {}) {
   const sessions = new Map(Object.entries(quiet));
+  const over = new Set(Object.keys(lastScreens));
   const typed: [string, string][] = [];
   const started: { session: string; folder: string; program: string[] }[] = [];
   const killed: string[] = [];
@@ -37,16 +38,20 @@ export function fakeTmux(quiet: Record<string, number> = {}, lastScreens: Record
     sessions: () => new Map(sessions),
     type: (session: string, text: string) => typed.push([session, text]) > 0,
     enter: (session: string) => typed.push([session, "<enter>"]) > 0,
+    /** The program of a session ends, and its last screen is kept. */
+    end: (session: string) => void over.add(session),
     start: (session: string, folder: string, program: string[]) => {
       started.push({ session, folder, program });
       sessions.set(session, 0);
+      over.delete(session);
       return true;
     },
     kill: (session: string) => {
       killed.push(session);
+      over.delete(session);
       return sessions.delete(session);
     },
     screen: (session: string) => lastScreens[session] ?? "",
-    ended: (session: string) => sessions.has(session) && session in lastScreens,
+    ended: (session: string) => sessions.has(session) && over.has(session),
   };
 }
