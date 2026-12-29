@@ -1,0 +1,126 @@
+# leader
+
+Your team of agents in the terminal: you talk to the lead, the lead hands out the work, and
+you watch the board and the agents from Neovim.
+
+It reads the same files JSM HQ writes, so any team built for HQ works unchanged: gritbook,
+grit and the Coninsa projects.
+
+## Where it stands
+
+| Phase | What | State |
+|---|---|---|
+| 1 | Neovim view: the lead's terminal, the board, the agents live. Reads only. | done |
+| 2 | Own engine: starts the agents, gives them the team tools, delivers messages | not started |
+| 3 | Pull requests, permissions, questions and `review-pr` from the board | not started |
+
+In phase 1 JSM HQ still starts the agents and moves the board. `leader` only shows them.
+
+## Use
+
+```bash
+bin/leader sa ~/dev/gritbook      # the view: lead on the left, board and one agent on the right
+bin/leader board ~/dev/gritbook   # print the board and the agents in the terminal
+bin/leader lg ~/dev/gritbook      # lazygit in the project
+```
+
+The project defaults to the current folder. A project is a repository with
+`.jsmhq/config.json`.
+
+Inside Neovim (nvim-agentic already loads the plugin from `~/dev/leader`, or from
+`$LEADER_HOME`):
+
+| How | Opens |
+|---|---|
+| `<leader>sa` | the team of the current file's project, or of the current folder |
+| `:Leader [folder]` | the same, or the project that holds `folder` |
+
+The tab is named `<project> · team`. In another config, add the plugin to the runtime path:
+
+```lua
+vim.opt.rtp:prepend(vim.fn.expand("~/dev/leader/nvim"))
+```
+
+### Keys on the board
+
+| Key | Does |
+|---|---|
+| `<CR>` on an agent | shows that agent below; on the lead, jumps to its terminal |
+| `<CR>` on a task | opens what the lead wrote for it (`q` closes) |
+| `i` | goes to the lead's terminal, ready to type |
+| `[` `]` | previous and next board |
+| `p` | opens the task's pull request in the browser |
+| `r` | reads everything again now (it also refreshes by itself every 2 s) |
+| `q` | closes the view. The agents keep running |
+
+### Moving around
+
+You type only in the lead's terminal.
+
+| From | Key | Goes to |
+|---|---|---|
+| the lead's terminal | `<C-\><C-l>` | the board |
+| the board | `i` | the lead, typing |
+| any pane, with your own window keys | e.g. `sh` | the lead starts typing as soon as you land on it |
+
+`<C-\><C-n>` still leaves terminal mode to scroll or copy from the lead. The agent pane is
+view only: it drops out of terminal mode by itself.
+
+`leader sa` makes the view the whole editor, so `q` quits Neovim. `:Leader` inside a session
+opens a tab and `q` closes only that tab.
+
+It uses your own Neovim config and nothing else: no VS Code, no extra plugins. It works the
+same in WSL2.
+
+## What it reads
+
+| What | Where |
+|---|---|
+| Team: names, roles, colors, who leads | `<project>/.jsmhq/config.json` |
+| Boards and tasks | `<project>/.jsmhq/plan.json` |
+| Whether an agent runs, and how long since it last wrote | tmux sessions `hq-<project>-<agent>` (later `leader-<project>-<agent>`) |
+
+An agent counts as working when its terminal wrote something in the last 10 seconds.
+
+## Two things about tmux that the tests pin down
+
+- An agent is watched with `attach -f ignore-size`, never `read-only`. While the last client
+  to attach is read-only, tmux refuses `send-keys` from outside with "client is read-only",
+  and that is how HQ delivers a message to an agent.
+- `ignore-size` keeps the watcher from resizing the agent's own window.
+
+## Options
+
+```lua
+require("leader").setup({
+  tmux = { "tmux" },              -- the tmux command, e.g. { "tmux", "-L", "other" }
+  prefixes = { "leader", "hq" },  -- session name prefixes, first match wins
+  interval = 2000,                -- ms between refreshes
+  working_seconds = 10,
+  board_width = 0.42,             -- share of the screen for the right side
+  to_board = "<C-\\><C-l>",       -- from the lead's terminal to the board; false to disable
+})
+```
+
+## Tests
+
+```bash
+nvim --clean --headless -l tests/run.lua            # everything
+nvim --clean --headless -l tests/run.lua board_spec # one file
+```
+
+The view tests start their own tmux server on a private socket and invented data
+(`tests/fixtures/demo`). They never touch your sessions.
+
+## Layout
+
+```
+bin/leader                  the command
+nvim/plugin/leader.lua      :Leader
+nvim/lua/leader/project.lua finds a project and reads its team and plan
+nvim/lua/leader/board.lua   draws the board and the agents as text (no editor state)
+nvim/lua/leader/tmux.lua    which agents run, and how to show one
+nvim/lua/leader/view.lua    the tab, its three panes, the keys and the refresh
+scripts/board.lua           `leader board`
+tests/                      specs, a small runner and the demo project
+```

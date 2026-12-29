@@ -1,0 +1,15 @@
+{
+  "boards": [
+    { "id": "NXT", "order": 2, "status": "active", "title": "Next board" },
+    { "id": "B1", "order": 0, "status": "active", "title": "Backlog" },
+    { "id": "DMO", "order": 1, "status": "active", "title": "Demo board" }
+  ],
+  "tasks": [
+    { "id": "B1-T01", "boardId": "B1", "title": "chore: tidy the readme", "status": "todo", "ownerId": null, "prNumber": null, "needs": [], "files": [], "description": "", "doneWhen": "", "note": "" },
+    { "id": "DMO-T01", "boardId": "DMO", "title": "feat(core): count the lamps", "status": "done", "ownerId": "nana", "prNumber": 11, "needs": [], "files": ["packages/core/lamps.ts"], "description": "Goal: count lamps.", "doneWhen": "verify.sh passes and the PR is open", "note": "" },
+    { "id": "DMO-T02", "boardId": "DMO", "title": "feat(db): keep every lamp that was ever counted in the history table", "status": "in-review", "ownerId": "nana", "prNumber": 12, "needs": ["DMO-T01"], "files": ["apps/web/prisma/schema.prisma", "apps/web/server/lamps.ts"], "description": "Goal: keep the history.", "doneWhen": "verify.sh passes and the PR is open", "note": "" },
+    { "id": "DMO-T03", "boardId": "DMO", "title": "feat(ui): show the lamps", "status": "in-progress", "ownerId": "camilin", "prNumber": null, "needs": ["DMO-T02"], "files": ["apps/web/app/page.tsx"], "description": "Goal: show the lamps.", "doneWhen": "verify.sh passes and the PR is open", "note": "" },
+    { "id": "DMO-T04", "boardId": "DMO", "title": "feat(ui): switch a lamp off", "status": "todo", "ownerId": null, "prNumber": null, "needs": ["DMO-T03"], "files": [], "description": "", "doneWhen": "", "note": "" },
+    { "id": "DMO-T05", "boardId": "DMO", "title": "feat(ui): pick the color of a lamp", "status": "blocked", "ownerId": "camilin", "prNumber": null, "needs": [], "files": [], "description": "", "doneWhen": "", "note": "Waiting for a decision about the palette." }
+  ]
+}

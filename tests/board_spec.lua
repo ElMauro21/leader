@@ -1,0 +1,126 @@
+local h = require("helpers")
+local board = require("leader.board")
+local project = require("leader.project")
+
+local function demo()
+  return assert(project.load(h.demo))
+end
+
+local SESSIONS = { nana = { age = 2 }, camilin = { age = 400 } }
+
+return {
+  { "the current board is the latest one with open tasks", function()
+    h.eq("DMO", board.current(demo()).id)
+  end },
+
+  { "the current board is the latest one when everything is done", function()
+    local loaded = demo()
+    for _, task in ipairs(loaded.tasks) do task.status = "done" end
+    h.eq("NXT", board.current(loaded).id)
+  end },
+
+  { "the header names the project, the board and its progress", function()
+    local out = board.render(demo(), { width = 70 })
+    h.has(out.lines[1], "demo › Demo board")
+    h.has(out.lines[1], "1/5 done")
+    h.has(out.lines[2], "board 2 of 3")
+  end },
+
+  { "tasks keep the order of the plan and show status, owner and PR", function()
+    local out = board.render(demo(), { width = 70 })
+    local _, first = h.line_with(out.lines, "DMO-T01")
+    local review, second = h.line_with(out.lines, "DMO-T02")
+    h.eq(first + 1, second)
+    h.has(out.lines[first], "✓")
+    h.has(review, "◐")
+    h.has(review, "nana")
+    h.has(review, "#12")
+    h.has(h.line_with(out.lines, "DMO-T03"), "▶")
+    h.has(h.line_with(out.lines, "DMO-T04"), "·")
+    h.has(h.line_with(out.lines, "DMO-T05"), "✗")
+  end },
+
+  { "a task of another board is not listed", function()
+    local out = board.render(demo(), { width = 70 })
+    for _, line in ipairs(out.lines) do h.lacks(line, "B1-T01") end
+  end },
+
+  { "a board can be chosen, and an unknown one falls back to the current", function()
+    h.has(board.render(demo(), { width = 70, board_id = "B1" }).lines[1], "Backlog")
+    h.has(board.render(demo(), { width = 70, board_id = "NOPE" }).lines[1], "Demo board")
+  end },
+
+  { "agents show whether they work, wait or are off, and their task", function()
+    local out = board.render(demo(), { width = 70, sessions = SESSIONS })
+    local nana = h.line_with(out.lines, "Nana")
+    h.has(nana, "●")
+    h.has(nana, "working")
+    h.has(nana, "DMO-T02")
+    local camilin = h.line_with(out.lines, "Camilin")
+    h.has(camilin, "○")
+    h.has(camilin, "idle 6m")
+    h.has(camilin, "DMO-T03")
+    local mauro = h.line_with(out.lines, "Mauro")
+    h.has(mauro, "–")
+    h.has(mauro, "off")
+  end },
+
+  { "every task and agent line knows what it shows", function()
+    local out = board.render(demo(), { width = 70, sessions = SESSIONS })
+    local _, task = h.line_with(out.lines, "DMO-T03")
+    local _, agent = h.line_with(out.lines, "Nana")
+    h.eq({ kind = "task", id = "DMO-T03" }, out.items[task])
+    h.eq({ kind = "agent", id = "nana" }, out.items[agent])
+  end },
+
+  { "no line is wider than the window and long titles are cut", function()
+    local out = board.render(demo(), { width = 44, sessions = SESSIONS })
+    for _, line in ipairs(out.lines) do
+      h.truthy(vim.fn.strdisplaywidth(line) <= 44, ("too wide (%d): %s"):format(vim.fn.strdisplaywidth(line), line))
+    end
+    local long = h.line_with(out.lines, "DMO-T02")
+    h.has(long, "…")
+    h.has(long, "#12")
+  end },
+
+  { "highlights stay inside their line", function()
+    local out = board.render(demo(), { width = 60, sessions = SESSIONS })
+    h.truthy(#out.marks > 0, "there are highlights")
+    for _, mark in ipairs(out.marks) do
+      local line = out.lines[mark.row + 1]
+      h.truthy(line and mark.col >= 0 and mark.end_col <= #line and mark.col < mark.end_col, vim.inspect(mark))
+    end
+  end },
+
+  { "a project without a plan says so", function()
+    local loaded = demo()
+    loaded.boards, loaded.tasks = {}, {}
+    local out = board.render(loaded, { width = 60 })
+    h.line_with(out.lines, "No board yet")
+    h.line_with(out.lines, "Mauro")
+  end },
+
+  { "next and previous board wrap around", function()
+    local loaded = demo()
+    h.eq("NXT", board.step(loaded, "DMO", 1).id)
+    h.eq("B1", board.step(loaded, "NXT", 1).id)
+    h.eq("NXT", board.step(loaded, "B1", -1).id)
+  end },
+
+  { "durations are short", function()
+    h.eq("5s", board.duration(5))
+    h.eq("6m", board.duration(400))
+    h.eq("1h", board.duration(5746))
+    h.eq("2d", board.duration(200000))
+  end },
+
+  { "the task detail lists what the lead wrote", function()
+    local lines = board.detail(demo(), "DMO-T02")
+    h.line_with(lines, "DMO-T02")
+    h.line_with(lines, "in-review")
+    h.line_with(lines, "#12")
+    h.line_with(lines, "DMO-T01")
+    h.line_with(lines, "apps/web/prisma/schema.prisma")
+    h.line_with(lines, "Goal: keep the history.")
+  end },
+}

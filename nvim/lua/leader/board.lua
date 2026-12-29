@@ -1,0 +1,308 @@
+local M = {}
+
+local TASK = {
+  done = { icon = "✓", hl = "LeaderDone" },
+  ["in-review"] = { icon = "◐", hl = "LeaderReview" },
+  ["in-progress"] = { icon = "▶", hl = "LeaderProgress" },
+  blocked = { icon = "✗", hl = "LeaderBlocked" },
+  todo = { icon = "·", hl = "LeaderTodo" },
+}
+
+local AGENT = {
+  working = { icon = "●", hl = "LeaderWorking" },
+  idle = { icon = "○", hl = "LeaderIdle" },
+  off = { icon = "–", hl = "LeaderOff" },
+}
+
+local TASK_PRIORITY = { "in-progress", "blocked", "in-review" }
+local KEYS = "<CR> open · i lead · [ ] board · p PR · r refresh · q close"
+local ROLE_WIDTH = 26
+local LABEL_WIDTH = 9
+
+local function width(text)
+  return vim.fn.strdisplaywidth(text)
+end
+
+local function pad(text, columns)
+  return text .. string.rep(" ", math.max(0, columns - width(text)))
+end
+
+local function fit(text, columns)
+  if columns <= 0 then
+    return ""
+  end
+  if width(text) <= columns then
+    return text
+  end
+  local chars = vim.fn.strchars(text)
+  while chars > 0 and width(vim.fn.strcharpart(text, 0, chars)) > columns - 1 do
+    chars = chars - 1
+  end
+  return vim.fn.strcharpart(text, 0, chars) .. "…"
+end
+
+local function widest(values, floor)
+  local columns = floor or 0
+  for _, value in ipairs(values) do
+    columns = math.max(columns, width(value))
+  end
+  return columns
+end
+
+local function builder()
+  local out = { lines = {}, marks = {}, items = {} }
+  function out.add(segments, item)
+    local text, row = "", #out.lines
+    for _, segment in ipairs(segments or {}) do
+      local piece, hl = segment[1], segment[2]
+      if hl and piece ~= "" then
+        out.marks[#out.marks + 1] = { row = row, col = #text, end_col = #text + #piece, hl = hl }
+      end
+      text = text .. piece
+    end
+    out.lines[#out.lines + 1] = text
+    if item then
+      out.items[#out.lines] = item
+    end
+  end
+  return out
+end
+
+---The highlight group that carries an agent's color.
+---@param agent_id string
+---@return string
+function M.agent_hl(agent_id)
+  return "LeaderAgent_" .. agent_id:gsub("[^%w_]", "_")
+end
+
+---The boards of a project in their own order.
+---@param project table
+---@return table[]
+function M.boards(project)
+  local boards = vim.list_extend({}, project.boards)
+  table.sort(boards, function(a, b)
+    return (a.order or 0) < (b.order or 0)
+  end)
+  return boards
+end
+
+---The tasks of one board, in the order of the plan.
+---@param project table
+---@param board_id string
+---@return table[]
+function M.tasks(project, board_id)
+  return vim.tbl_filter(function(task)
+    return task.boardId == board_id
+  end, project.tasks)
+end
+
+---The board the team is on: the latest with a task that is not done, or the latest one.
+---@param project table
+---@return table? board
+function M.current(project)
+  local boards = M.boards(project)
+  for index = #boards, 1, -1 do
+    for _, task in ipairs(M.tasks(project, boards[index].id)) do
+      if task.status ~= "done" then
+        return boards[index]
+      end
+    end
+  end
+  return boards[#boards]
+end
+
+local function find(project, board_id)
+  local boards = M.boards(project)
+  for index, board in ipairs(boards) do
+    if board.id == board_id then
+      return board, index, #boards
+    end
+  end
+  local current = M.current(project)
+  if not current then
+    return nil, 0, 0
+  end
+  return find(project, current.id)
+end
+
+---The board `delta` places after `board_id`, wrapping around.
+---@param project table
+---@param board_id string?
+---@param delta integer
+---@return table? board
+function M.step(project, board_id, delta)
+  local boards = M.boards(project)
+  local _, index = find(project, board_id)
+  if #boards == 0 then
+    return nil
+  end
+  return boards[(index - 1 + delta) % #boards + 1]
+end
+
+---A span of seconds in one short unit.
+---@param seconds integer
+---@return string
+function M.duration(seconds)
+  if seconds < 60 then
+    return seconds .. "s"
+  elseif seconds < 3600 then
+    return math.floor(seconds / 60) .. "m"
+  elseif seconds < 86400 then
+    return math.floor(seconds / 3600) .. "h"
+  end
+  return math.floor(seconds / 86400) .. "d"
+end
+
+---Whether an agent works, waits or is off, from its session.
+---@param session { age: integer }?
+---@param working_seconds integer?
+---@return "working"|"idle"|"off"
+function M.state(session, working_seconds)
+  if not session then
+    return "off"
+  end
+  return session.age <= (working_seconds or 10) and "working" or "idle"
+end
+
+---The task an agent has in hand.
+---@param project table
+---@param agent_id string
+---@return table? task
+function M.task_of(project, agent_id)
+  for _, status in ipairs(TASK_PRIORITY) do
+    for index = #project.tasks, 1, -1 do
+      local task = project.tasks[index]
+      if task.ownerId == agent_id and task.status == status then
+        return task
+      end
+    end
+  end
+  return nil
+end
+
+local function add_tasks(out, tasks, columns)
+  if #tasks == 0 then
+    out.add({ { " No tasks on this board.", "LeaderMuted" } })
+    return
+  end
+  local ids = widest(vim.tbl_map(function(task) return task.id end, tasks))
+  local owners = widest(vim.tbl_map(function(task) return task.ownerId or "—" end, tasks))
+  for _, task in ipairs(tasks) do
+    local look = TASK[task.status] or TASK.todo
+    local pr = task.prNumber and ("  #" .. task.prNumber) or ""
+    local title = fit(task.title or "", columns - (1 + 1 + 1 + ids + 2 + owners + 2) - width(pr))
+    out.add({
+      { " " },
+      { look.icon, look.hl },
+      { " " },
+      { pad(task.id, ids), look.hl },
+      { "  " },
+      { pad(task.ownerId or "—", owners), task.ownerId and M.agent_hl(task.ownerId) or "LeaderMuted" },
+      { "  " },
+      { title, task.status == "done" and "LeaderMuted" or nil },
+      { pr, "LeaderPr" },
+    }, { kind = "task", id = task.id })
+  end
+end
+
+local function add_agents(out, project, opts, columns)
+  local sessions = opts.sessions or {}
+  local names = widest(vim.tbl_map(function(agent) return agent.name end, project.team))
+  local roles = math.min(ROLE_WIDTH, widest(vim.tbl_map(function(agent) return agent.role end, project.team)))
+  out.add({ { "Agents", "LeaderTitle" } })
+  for _, agent in ipairs(project.team) do
+    local session = sessions[agent.id]
+    local state = M.state(session, opts.working_seconds)
+    local look = AGENT[state]
+    local label = state == "idle" and ("idle " .. M.duration(session.age)) or state
+    local task = M.task_of(project, agent.id)
+    local task_id = task and ("  " .. task.id) or ""
+    local room = math.max(0, math.min(roles, columns - (1 + 1 + 1 + names + 2 + 2) - LABEL_WIDTH - width(task_id)))
+    out.add({
+      { " " },
+      { look.icon, look.hl },
+      { " " },
+      { pad(agent.name, names), M.agent_hl(agent.id) },
+      { "  " },
+      { pad(fit(agent.role, room), room), "LeaderMuted" },
+      { "  " },
+      { task and pad(label, LABEL_WIDTH) or label, look.hl },
+      { task_id, task and (TASK[task.status] or TASK.todo).hl or nil },
+    }, { kind = "agent", id = agent.id })
+  end
+end
+
+---Draws the board and the team as text.
+---@param project table
+---@param opts { width: integer?, board_id: string?, sessions: table?, working_seconds: integer? }?
+---@return { lines: string[], marks: table[], items: table<integer, { kind: string, id: string }>, board_id: string? }
+function M.render(project, opts)
+  opts = opts or {}
+  local columns = opts.width or 60
+  local out = builder()
+  local board, index, total = find(project, opts.board_id)
+
+  if board then
+    local tasks = M.tasks(project, board.id)
+    local done = #vim.tbl_filter(function(task) return task.status == "done" end, tasks)
+    local progress = ("%d/%d done"):format(done, #tasks)
+    local title = fit(project.name .. " › " .. board.title, columns - width(progress) - 2)
+    out.add({
+      { title, "LeaderTitle" },
+      { string.rep(" ", math.max(2, columns - width(title) - width(progress))) },
+      { progress, "LeaderMuted" },
+    }, { kind = "board", id = board.id })
+    out.add({ { ("board %d of %d"):format(index, total), "LeaderMuted" } })
+    out.add()
+    add_tasks(out, tasks, columns)
+    out.board_id = board.id
+  else
+    out.add({ { fit(project.name, columns), "LeaderTitle" } })
+    out.add()
+    out.add({ { fit(" No board yet. Ask the lead for a plan.", columns), "LeaderMuted" } })
+  end
+
+  if project.plan_error then
+    out.add()
+    out.add({ { fit(" The plan is being written; showing the last one read.", columns), "LeaderBlocked" } })
+  end
+  out.add()
+  add_agents(out, project, opts, columns)
+  out.add()
+  out.add({ { fit(KEYS, columns), "LeaderMuted" } })
+  return out
+end
+
+local function section(lines, title, body)
+  if body and body ~= "" then
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = title
+    for _, line in ipairs(vim.split(body, "\n", { plain = true })) do
+      lines[#lines + 1] = "  " .. line
+    end
+  end
+end
+
+---Everything the lead wrote for one task, as text.
+---@param project table
+---@param task_id string
+---@return string[]? lines
+function M.detail(project, task_id)
+  for _, task in ipairs(project.tasks) do
+    if task.id == task_id then
+      local lines = {
+        task.id .. "  " .. (task.title or ""),
+        ("%s · %s%s"):format(task.status or "todo", task.ownerId or "nobody yet", task.prNumber and (" · #" .. task.prNumber) or ""),
+      }
+      section(lines, "Needs", table.concat(task.needs or {}, "\n"))
+      section(lines, "Files", table.concat(task.files or {}, "\n"))
+      section(lines, "Done when", task.doneWhen)
+      section(lines, "Description", task.description)
+      section(lines, "Note", task.note)
+      return lines
+    end
+  end
+  return nil
+end
+
+return M

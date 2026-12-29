@@ -1,0 +1,42 @@
+#!/bin/sh
+set -eu
+
+self=$(realpath "$0" 2>/dev/null || readlink -f "$0")
+here=$(cd "$(dirname "$self")/.." && pwd)
+
+usage() {
+  cat <<'TEXT'
+leader: your team of agents, in the terminal.
+
+  leader sa [project]              open the team view in Neovim (lead, board, agents)
+  leader board [project] [board]   print the board and the agents here
+  leader lg [project]              open lazygit in the project
+  leader help
+
+[project] is a folder inside the project; it defaults to the current one.
+A project is a repository with .jsmhq/config.json.
+TEXT
+}
+
+command="${1:-sa}"
+[ $# -gt 0 ] && shift
+
+case "$command" in
+  sa)
+    exec nvim --cmd "set rtp^=$here/nvim" --cmd "let g:leader_standalone = 1" -c "Leader ${1:-}"
+    ;;
+  board)
+    COLUMNS="${COLUMNS:-$(tput cols 2>/dev/null || echo 80)}" exec nvim --clean --headless -l "$here/scripts/board.lua" "${1:-}" "${2:-}"
+    ;;
+  lg)
+    cd "${1:-.}"
+    exec lazygit
+    ;;
+  help | -h | --help)
+    usage
+    ;;
+  *)
+    usage >&2
+    exit 1
+    ;;
+esac

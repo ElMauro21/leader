@@ -1,0 +1,9 @@
+{
+  "project": { "id": "demo", "name": "demo", "repo": "example/demo", "hqPort": 7420, "path": "" },
+  "team": [
+    { "id": "mauro", "name": "Mauro", "role": "Lead", "isLead": true, "cli": "claude", "model": "", "mode": "local", "color": "#a7c080" },
+    { "id": "nana", "name": "Nana", "role": "Server and Rules Developer", "isLead": false, "cli": "claude", "model": "", "mode": "sandbox", "color": "#dbbc7f" },
+    { "id": "camilin", "name": "Camilin", "role": "Interface Developer", "isLead": false, "cli": "claude", "model": "", "mode": "sandbox", "color": "#83c092" }
+  ],
+  "workflow": { "review": { "enabled": true, "tool": "human" }, "merge": { "by": "human" } }
+}
