@@ -101,6 +101,19 @@ return {
     vim.fn.delete(home, "rf")
   end },
 
+  { "needs reads Claude's usage from what its status line was told", function()
+    local home = vim.fn.tempname()
+    vim.fn.mkdir(home, "p")
+    vim.fn.writefile({ vim.json.encode({ model = { id = "x" }, rate_limits = {
+      five_hour = { used_percentage = 15, resets_at = 1798740600 },
+      seven_day = { used_percentage = 6.5, resets_at = 1799161200 },
+    } }) }, home .. "/leader-usage.json")
+    h.eq({ session = { used = 15, resets_at = 1798740600 }, week = { used = 6.5, resets_at = 1799161200 } }, project.needs(home).usage)
+    vim.fn.writefile({ vim.json.encode({ model = { id = "x" } }) }, home .. "/leader-usage.json")
+    h.eq(nil, project.needs(home).usage)
+    vim.fn.delete(home, "rf")
+  end },
+
   { "needs reads the order of the reviews the engine keeps", function()
     local home = vim.fn.tempname()
     vim.fn.mkdir(home, "p")

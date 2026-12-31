@@ -26,6 +26,8 @@ export type Launch = {
   /** How long a new sandbox has to appear before its sites are given. */
   sandboxWaitMs?: number;
   tell?: (outcome: Outcome) => void;
+  /** The user already has a status line in Claude Code: it is kept, and usage is not read. */
+  ownStatusLine?: boolean;
 };
 
 export type Outcome = {
@@ -166,7 +168,7 @@ async function startAgent(launch: Launch, team: Team, agent: Agent, token: strin
     const session = newSessionName(team, agent.id);
     const folder = workspaceOf(launch.home, agent);
     prepareWorkspace(launch.root, folder, agent);
-    writeAgentFiles(folder, agent, team, token);
+    writeAgentFiles(folder, agent, team, token, launch.ownStatusLine ? null : launch.home);
 
     const inSandbox = agent.mode === "sandbox";
     const existed = inSandbox ? sbx.exists(session) : null;

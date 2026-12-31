@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -52,9 +52,18 @@ if (command === "done" || command === "dismiss") {
   process.exit(0);
 }
 
+function hasStatusLine(): boolean {
+  try {
+    return Boolean(JSON.parse(readFileSync(join(homedir(), ".claude", "settings.json"), "utf8")).statusLine);
+  } catch {
+    return false;
+  }
+}
+
 const launch: Launch = {
   root,
   home,
+  ownStatusLine: hasStatusLine(),
   tmux: realTmux(),
   sbx: realSbx(),
   engine: [process.execPath, join(import.meta.dirname, "main.ts")],

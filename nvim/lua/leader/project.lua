@@ -116,6 +116,19 @@ function M.needs(home)
     return tostring(a.at) < tostring(b.at)
   end)
   local needs = { asks = {}, asking = {}, reviews = {} }
+  local limits = (read_json(home .. "/leader-usage.json") or {}).rate_limits
+  if type(limits) == "table" then
+    local usage = {}
+    for name, key in pairs({ session = "five_hour", week = "seven_day" }) do
+      local window = limits[key]
+      if type(window) == "table" and tonumber(window.used_percentage) then
+        usage[name] = { used = tonumber(window.used_percentage), resets_at = tonumber(window.resets_at) }
+      end
+    end
+    if next(usage) then
+      needs.usage = usage
+    end
+  end
   local kept = read_json(home .. "/leader-reviews.json")
   if type(kept) == "table" and type(kept.reviews) == "table" then
     needs.reviews_at = tonumber(kept.at)
