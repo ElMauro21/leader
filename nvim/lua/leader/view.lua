@@ -281,6 +281,33 @@ local function float(view, buf, title)
   })
 end
 
+local EDITORS = { nvim = true, vim = true, vi = true, less = true }
+
+---Whether a program that takes the whole screen and needs every key, like the Neovim that
+---shows a diff, runs under the terminal's job right now.
+local function runs_editor(job)
+  local listed = vim.system({ "ps", "-A", "-o", "pid=,ppid=,comm=" }, { text = true }):wait()
+  local children, names = {}, {}
+  for line in (listed.stdout or ""):gmatch("[^\n]+") do
+    local pid, parent, name = line:match("^%s*(%d+)%s+(%d+)%s+(.-)%s*$")
+    if pid then
+      children[parent] = children[parent] or {}
+      table.insert(children[parent], pid)
+      names[pid] = vim.fs.basename(name)
+    end
+  end
+  local queue = { tostring(vim.fn.jobpid(job)) }
+  while #queue > 0 do
+    for _, pid in ipairs(children[table.remove(queue)] or {}) do
+      if EDITORS[names[pid]] then
+        return true
+      end
+      queue[#queue + 1] = pid
+    end
+  end
+  return false
+end
+
 local function review_state(view)
   if not view.config.review then
     return nil
@@ -507,9 +534,10 @@ end
 
 ---Opens the review of a pull request over the view: a terminal in the project's folder that
 ---runs the `review` command, which asks for the number and hands over to the team's own
----review-pr. Every key goes to it, so the Neovim it opens for the diff works as usual; only
----the key that goes to the board is kept, and it puts the window away while the review
----keeps running. Opening it again goes back to the same review. It closes by itself when
+---review-pr. The key that stops typing does so while review-pr prints and asks, so its
+---output can be read from top to bottom like any buffer; while the Neovim of the diff is
+---open that key goes to it instead, as every other key does. The key that goes to the
+---board puts the window away while the review keeps running. Opening it again goes back to the same review. It closes by itself when
 ---the command ends well, and stays to be read when it does not.
 ---@param view table
 ---@param number integer? the pull request to start with, when no review is running yet
@@ -533,10 +561,14 @@ function M.open_review(view, number)
   end
   local shown = view.review
   local buf = shown and shown.buf or api.nvim_create_buf(false, false)
-  local title = " Review a pull request "
-  if view.config.to_board then
-    title = (" Review a pull request · %s goes to the board, the review keeps running "):format(view.config.to_board)
+  local hints = {}
+  if view.config.leave then
+    hints[#hints + 1] = ("%s stops typing, to read it · i types"):format(view.config.leave)
   end
+  if view.config.to_board then
+    hints[#hints + 1] = ("%s board, it keeps running"):format(view.config.to_board)
+  end
+  local title = (" %s "):format(table.concat(vim.list_extend({ "Review a pull request" }, hints), " · "))
   local win = float(view, buf, title)
   if shown then
     shown.win = win
@@ -566,6 +598,17 @@ function M.open_review(view, number)
       vim.keymap.set("t", view.config.to_board, function()
         M.to_board(view)
       end, { buffer = buf, silent = true, desc = "Leader: go to the board, the review keeps running" })
+    end
+    if view.config.leave then
+      local escape = api.nvim_replace_termcodes(view.config.leave, true, false, true)
+      vim.keymap.set("t", view.config.leave, function()
+        local job = vim.b[buf].terminal_job_id
+        if job and runs_editor(job) then
+          api.nvim_chan_send(job, escape)
+        else
+          vim.cmd.stopinsert()
+        end
+      end, { buffer = buf, silent = true, desc = "Leader: stop typing to read the review, unless an editor runs in it" })
     end
     vim.keymap.set("n", view.config.close or "q", function()
       M.to_board(view)
