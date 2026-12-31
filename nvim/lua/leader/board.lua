@@ -31,6 +31,8 @@ local PR = {
   draft = { hl = "LeaderTodo", label = "draft" },
 }
 local STALE_SECONDS = 120
+local USAGE = { { key = "session", label = "5h" }, { key = "week", label = "week" } }
+local DAY_SECONDS = 86400
 local KEYS = "<CR> open · i lead · [ ] board · p PR · r refresh · q close"
 local ROLE_WIDTH = 26
 local LABEL_WIDTH = 9
@@ -307,6 +309,41 @@ local function add_agents(out, project, opts, columns)
 end
 
 ---Draws the board and the team as text.
+local function left(seconds)
+  local minutes = math.floor(seconds / 60)
+  if minutes < 60 then
+    return minutes .. "m"
+  elseif minutes < 1440 then
+    return ("%dh%02dm"):format(math.floor(minutes / 60), minutes % 60)
+  end
+  return ("%dd%dh"):format(math.floor(minutes / 1440), math.floor(minutes % 1440 / 60))
+end
+
+---How much of Claude's five hours and of its week is used, and when each starts again:
+---the hour when that is within a day, the day and the hour otherwise.
+---@param usage table<string, { used: number, resets_at: integer? }>
+---@param now integer
+---@return { [1]: string, [2]: string? }[] chunks
+function M.usage(usage, now)
+  local chunks = { { "Claude", "LeaderTitle" } }
+  for _, window in ipairs(USAGE) do
+    local said = usage[window.key]
+    if said then
+      local over = said.resets_at and said.resets_at <= now
+      local used = over and 0 or said.used
+      local hl = used >= 80 and "LeaderBlocked" or used >= 50 and "LeaderReview" or "LeaderDone"
+      chunks[#chunks + 1] = { "  " .. window.label .. " ", "LeaderMuted" }
+      chunks[#chunks + 1] = { ("%d%%"):format(math.floor(used + 0.5)), hl }
+      if said.resets_at and not over then
+        local soon = said.resets_at - now < DAY_SECONDS
+        local at = os.date(soon and "%H:%M" or "%a %H:%M", said.resets_at)
+        chunks[#chunks + 1] = { (" until %s (%s)"):format(at, left(said.resets_at - now)), "LeaderMuted" }
+      end
+    end
+  end
+  return chunks
+end
+
 local function add_reviews(out, reviews, columns, age)
   local stale = age and age > STALE_SECONDS and ("  read %s ago"):format(M.duration(age)) or ""
   out.add({
@@ -352,6 +389,11 @@ function M.render(project, opts)
   local columns = opts.width or 60
   local out = builder()
   local board, index, total = find(project, opts.board_id)
+
+  if opts.usage then
+    out.add(M.usage(opts.usage, opts.now or os.time()))
+    out.add()
+  end
 
   if opts.review then
     local hint = REVIEW[opts.review] or REVIEW.idle

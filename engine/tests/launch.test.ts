@@ -259,6 +259,30 @@ test("an engine whose program ended is started again", async () => {
   assert.deepEqual(tmux.started, [{ session: "leader-demo-engine", folder: root, program: ["node", "main.ts", root] }]);
 });
 
+test("an agent on this computer keeps Claude Code's usage for the board, and one in a sandbox does not", async () => {
+  const { home, launch } = setup();
+  await up(launch);
+  const settings = (id: string) => JSON.parse(readFileSync(join(home, id, ".claude/settings.local.json"), "utf8"));
+  const line = settings("mauro").statusLine;
+  assert.equal(line.type, "command");
+  assert.match(line.command, /^cat > '.*leader-usage\.json'\.\$\$ && mv '.*leader-usage\.json'\.\$\$ '.*leader-usage\.json' # leader-usage$/);
+  assert.ok(line.command.includes(home));
+  assert.equal(settings("nana").statusLine, undefined);
+});
+
+test("a status line of the user's own is kept, in the agent's folder or in their own settings", async () => {
+  const first = setup();
+  mkdirSync(join(first.home, "mauro/.claude"), { recursive: true });
+  writeFileSync(join(first.home, "mauro/.claude/settings.local.json"), JSON.stringify({ statusLine: { type: "command", command: "mine" } }));
+  await up(first.launch);
+  assert.equal(JSON.parse(readFileSync(join(first.home, "mauro/.claude/settings.local.json"), "utf8")).statusLine.command, "mine");
+
+  const second = setup();
+  second.launch.ownStatusLine = true;
+  await up(second.launch);
+  assert.equal(JSON.parse(readFileSync(join(second.home, "mauro/.claude/settings.local.json"), "utf8")).statusLine, undefined);
+});
+
 test("the team goes home: sessions end, sandboxes stop, the engine ends", () => {
   const { launch, tmux, calls } = setup({}, { "leader-demo-engine": 5, "hq-demo-mauro": 5, "hq-demo-nana": 5, "hq-other-nana": 5 });
   assert.deepEqual(results(down(launch)), ["Mauro stopped", "Nana stopped", "Camilin off", "engine stopped"]);

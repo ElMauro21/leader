@@ -363,6 +363,7 @@ local function draw(view)
     asks = view.needs.asks,
     asking = view.needs.asking,
     review = review_state(view),
+    usage = view.needs.usage,
     reviews = view.needs.reviews,
     reviews_age = view.needs.reviews_at and math.max(0, os.time() - view.needs.reviews_at) or nil,
   })

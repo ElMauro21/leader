@@ -68,6 +68,28 @@ vim.opt.rtp:prepend(vim.fn.expand("~/dev/leader/nvim"))
 Under the agents, one line explains their symbols: `●` working, `○` idle, `◆` needs you,
 `✗` ended, `–` off.
 
+### How much of Claude is used
+
+The board's first line says how much of Claude's five hours and of its week is used, and
+when each starts again:
+
+```
+Claude  5h 15% until 14:30 (1h37m)  week 6% until Fri 09:00 (3d2h)
+```
+
+The figure turns amber from 50% and red from 80%.
+
+Claude Code tells this to a status line command and to nothing else. So each agent that runs
+on this computer (the lead, usually) gets one in its `.claude/settings.local.json` that
+prints nothing and keeps what it is told in `~/.jsmhq/<project>/leader-usage.json`.
+
+- It is written when the agent starts: an agent that was already running shows nothing
+  until it is started again (`/exit` in its chat, then `w` on the board).
+- The figures are as fresh as that agent's last activity.
+- If you have a status line of your own, in `~/.claude/settings.json` or in the agent's
+  folder, it is kept and the line is not shown.
+- Agents in a sandbox are not asked: they can't write on this computer.
+
 ### Reviewing a pull request
 
 The board starts with "Review PR". `<CR>` on it opens a terminal over the view, in the
@@ -272,7 +294,8 @@ Opening the view wakes the team, like `leader up`:
 
 Before an agent starts, three files are written in its folder, none of them committed: its
 role (`.jsmhq-role.md`, from `roleMd` in the config plus the team and the rules), the hooks
-that report its turns (`.claude/settings.local.json`; your own hooks are kept) and where the
+that report its turns, and for an agent on this computer the status line that keeps
+Claude's usage (`.claude/settings.local.json`; your own hooks and status line are kept) and where the
 team tools are (`.claude/hq-mcp.json`).
 
 A sandbox reaches the sites listed for it in `sandbox.allow`, and the engine. Sites missing

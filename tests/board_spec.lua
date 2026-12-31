@@ -281,6 +281,28 @@ return {
     h.has(old.lines[row(old.lines, "Pull requests")], "read 6m ago")
   end },
 
+  { "Claude's usage comes first: how much is used and when each window starts again", function()
+    local now = os.time({ year = 2026, month = 12, day = 29, hour = 12, min = 53 })
+    local usage = { session = { used = 15, resets_at = now + 97 * 60 }, week = { used = 6.4, resets_at = now + 3 * 86400 + 2 * 3600 } }
+    local out = board.render(demo(), { width = 70, usage = usage, now = now, review = "idle" })
+    h.eq("Claude  5h 15% until 14:30 (1h37m)  week 6% until Fri 14:53 (3d2h)", out.lines[1])
+    h.eq("", out.lines[2])
+    h.has(out.lines[3], "Review PR")
+    h.eq(nil, out.items[1])
+    h.eq("board", board.render(demo(), { width = 70 }).items[1].kind)
+  end },
+
+  { "a window that already started again says nothing is used, and high usage is marked", function()
+    local now = 1800000000
+    local text = function(chunks) return table.concat(vim.tbl_map(function(chunk) return chunk[1] end, chunks)) end
+    h.eq("Claude  5h 0%  week 91% until " .. os.date("%H:%M", now + 600) .. " (10m)",
+      text(board.usage({ session = { used = 70, resets_at = now - 5 }, week = { used = 91, resets_at = now + 600 } }, now)))
+    local chunks = board.usage({ session = { used = 85 }, week = { used = 55 } }, now)
+    h.eq("LeaderBlocked", chunks[3][2])
+    h.eq("LeaderReview", chunks[5][2])
+    h.eq("Claude  week 3%", text(board.usage({ week = { used = 3 } }, now)))
+  end },
+
   { "the task detail lists what the lead wrote", function()
     local lines = board.detail(demo(), "DMO-T02")
     h.line_with(lines, "DMO-T02")

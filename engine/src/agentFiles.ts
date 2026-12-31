@@ -6,6 +6,7 @@ const ROLE_FILE = ".jsmhq-role.md";
 const SETTINGS_FILE = ".claude/settings.local.json";
 const MCP_FILE = ".claude/hq-mcp.json";
 const HOOK_MARK = "# jsmhq-hook";
+const USAGE_MARK = "# leader-usage";
 const HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "Stop", "SessionEnd"];
 
 /** The file a session reads to find the team tools, as its `--mcp-config`. */
@@ -13,7 +14,13 @@ export const MCP_CONFIG = MCP_FILE;
 
 type Hook = { type: string; command: string; timeout?: number };
 type HookGroup = { matcher?: string; hooks: Hook[] };
-type Settings = { hooks?: Record<string, HookGroup[]>; permissions?: { allow?: string[] }; [key: string]: unknown };
+type StatusLine = { type: string; command: string };
+type Settings = {
+  hooks?: Record<string, HookGroup[]>;
+  permissions?: { allow?: string[] };
+  statusLine?: StatusLine;
+  [key: string]: unknown;
+};
 
 function isLink(path: string): boolean {
   try {
@@ -139,6 +146,25 @@ export function withHooks(settings: Settings, agent: Agent, port: number, token:
   return { ...settings, hooks, permissions: { ...settings.permissions, allow } };
 }
 
+/** Where the latest usage Claude Code reported is kept, for the board to read. */
+export function usageFile(home: string): string {
+  return join(home, "leader-usage.json");
+}
+
+/**
+ * An agent's settings with a status line that keeps what Claude Code tells it: how much of
+ * the five hours and of the week is used, and when each starts again. Claude Code gives
+ * that to a status line command and to nothing else. The command prints nothing, so the
+ * session looks the same. A status line of the user's own is kept, and then nothing is told.
+ */
+export function withUsage(settings: Settings, home: string): Settings {
+  const theirs = settings.statusLine && !settings.statusLine.command?.includes(USAGE_MARK);
+  if (theirs) return settings;
+  const file = `'${usageFile(home).replaceAll("'", "'\\''")}'`;
+  const command = `cat > ${file}.$$ && mv ${file}.$$ ${file} ${USAGE_MARK}`;
+  return { ...settings, statusLine: { type: "command", command } };
+}
+
 function keepOutOfGit(folder: string, files: string[]): void {
   if (!existsSync(join(folder, ".git/info")) || isLink(join(folder, ".git"))) return;
   const file = ".git/info/exclude";
@@ -151,9 +177,10 @@ function keepOutOfGit(folder: string, files: string[]): void {
 
 /**
  * Writes into an agent's folder what its session needs to belong to the team: its role,
- * the hooks, and where the team tools are. None of the three is committed.
+ * the hooks, and where the team tools are. None of the three is committed. With `usageHome`,
+ * an agent that runs on this computer also keeps Claude Code's usage there.
  */
-export function writeAgentFiles(folder: string, agent: Agent, team: Team, token: string): void {
+export function writeAgentFiles(folder: string, agent: Agent, team: Team, token: string, usageHome: string | null = null): void {
   const port = team.project.port;
   writeInside(folder, ROLE_FILE, roleText(agent, team));
 
@@ -163,7 +190,9 @@ export function writeAgentFiles(folder: string, agent: Agent, team: Team, token:
   } catch {
     settings = {};
   }
-  writeInside(folder, SETTINGS_FILE, JSON.stringify(withHooks(settings, agent, port, token), null, 2) + "\n");
+  let written = withHooks(settings, agent, port, token);
+  if (usageHome && agent.mode !== "sandbox") written = withUsage(written, usageHome);
+  writeInside(folder, SETTINGS_FILE, JSON.stringify(written, null, 2) + "\n");
 
   const server = {
     type: "http",
