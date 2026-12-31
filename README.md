@@ -76,8 +76,10 @@ to your team's own `review-pr`, which does the rest as it always has: its checks
 open the diff in Neovim, and the question to merge when you leave the diff. When it ends it
 asks for the next one; Enter alone leaves and the terminal closes.
 
-- Every key goes to that terminal, `<Esc>` included, so the Neovim that shows the diff works
-  as usual inside it.
+- `<Esc>` stops typing, so you can read what `review-pr` printed from top to bottom like any
+  buffer (`<C-u>`, `<C-d>`, `gg`, `G`, `j`, `k`); `i` types again.
+- While the Neovim that shows the diff is open, `<Esc>` and every other key go to it, so it
+  works as usual inside the terminal.
 - `<C-\><C-l>` goes to the board and the review keeps running: the line says `running`, and
   `<CR>` on it goes back to where you left it.
 - Closing the view ends a review that is still running.

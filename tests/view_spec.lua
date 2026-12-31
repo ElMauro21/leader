@@ -826,10 +826,31 @@ return {
       h.eq("editor", vim.api.nvim_win_get_config(shown.win).relative)
       vim.wait(3000, function() return text(shown.win):find("which one?", 1, true) ~= nil end, 50)
       h.has(text(shown.win), "in " .. vim.uv.fs_realpath(h.demo))
-      h.eq(nil, local_map(shown.buf, "t", "<Esc>"), "escape goes to what runs there, e.g. the diff's Neovim")
       h.truthy(local_map(shown.buf, "t", "<C-\\><C-l>"), "the key to the board is kept")
       h.has(lines(view)[1], "running")
     end, { review = { "sh", "-c", "echo in $(pwd -P); printf 'which one? '; read n; echo reviewing $n; read go" } })
+  end },
+
+  { "escape stops typing in the review, and goes to the diff's editor while one is open", function()
+    local bin = vim.fn.tempname()
+    vim.fn.mkdir(bin, "p")
+    vim.uv.fs_symlink(vim.fn.exepath("cat"), bin .. "/nvim")
+    with_view({ "hq-demo-mauro" }, function(view, ui)
+      ui.open_review(view)
+      local buf, job = view.review.buf, vim.b[view.review.buf].terminal_job_id
+      local escape = assert(local_map(buf, "t", "<Esc>"), "escape is mapped in the review").callback
+      vim.wait(3000, function() return text(view.review.win):find("which one?", 1, true) ~= nil end, 50)
+      escape()
+      vim.wait(300)
+      h.lacks(text(view.review.win), "^[")
+      vim.fn.chansend(job, "7\n")
+      vim.wait(3000, function() return text(view.review.win):find("diff open", 1, true) ~= nil end, 50)
+      vim.wait(300)
+      escape()
+      vim.wait(3000, function() return text(view.review.win):find("^[", 1, true) ~= nil end, 50)
+      h.has(text(view.review.win), "^[")
+    end, { review = { "sh", "-c", "printf 'which one? '; read n; echo diff open; " .. bin .. "/nvim -v" } })
+    vim.fn.delete(bin, "rf")
   end },
 
   { "going to the board puts the review away and it keeps running; Enter goes back to it", function()
