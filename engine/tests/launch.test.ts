@@ -265,9 +265,12 @@ test("an agent on this computer keeps Claude Code's usage for the board, and one
   const settings = (id: string) => JSON.parse(readFileSync(join(home, id, ".claude/settings.local.json"), "utf8"));
   const line = settings("mauro").statusLine;
   assert.equal(line.type, "command");
-  assert.match(line.command, /^cat > '.*leader-usage\.json'\.\$\$ && mv '.*leader-usage\.json'\.\$\$ '.*leader-usage\.json' # leader-usage$/);
+  assert.match(line.command, /^umask 077; cat > '.*leader-usage\.json'\.\$\$ && mv '.*leader-usage\.json'\.\$\$ '.*leader-usage\.json' # leader-usage$/);
   assert.ok(line.command.includes(home));
   assert.equal(settings("nana").statusLine, undefined);
+  execFileSync("sh", ["-c", line.command], { input: '{"rate_limits":{}}' });
+  assert.equal(statSync(join(home, "leader-usage.json")).mode & 0o777, 0o600);
+  assert.equal(readFileSync(join(home, "leader-usage.json"), "utf8"), '{"rate_limits":{}}');
 });
 
 test("a status line of the user's own is kept, in the agent's folder or in their own settings", async () => {
