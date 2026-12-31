@@ -155,13 +155,13 @@ export function usageFile(home: string): string {
  * An agent's settings with a status line that keeps what Claude Code tells it: how much of
  * the five hours and of the week is used, and when each starts again. Claude Code gives
  * that to a status line command and to nothing else. The command prints nothing, so the
- * session looks the same. A status line of the user's own is kept, and then nothing is told.
+ * session looks the same, and only its owner can read the file. A status line of the user's own is kept, and then nothing is told.
  */
 export function withUsage(settings: Settings, home: string): Settings {
   const theirs = settings.statusLine && !settings.statusLine.command?.includes(USAGE_MARK);
   if (theirs) return settings;
   const file = `'${usageFile(home).replaceAll("'", "'\\''")}'`;
-  const command = `cat > ${file}.$$ && mv ${file}.$$ ${file} ${USAGE_MARK}`;
+  const command = `umask 077; cat > ${file}.$$ && mv ${file}.$$ ${file} ${USAGE_MARK}`;
   return { ...settings, statusLine: { type: "command", command } };
 }
 
